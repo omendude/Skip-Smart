@@ -1,0 +1,53 @@
+/* Academic data add-on (Rules → Your academic data, calendar holidays/exams). Uses the site's design variables. */
+:root{--hol:#0b6e99;--holb:#dcedf7;--ex:#7a3fb0;--exb:#efe3f8}
+@media(prefers-color-scheme:dark){:root:not([data-theme="light"]){--hol:#6cc4ec;--holb:#12303d;--ex:#cf9df2;--exb:#2e1a3b}}
+:root[data-theme="dark"]{--hol:#6cc4ec;--holb:#12303d;--ex:#cf9df2;--exb:#2e1a3b}
+
+/* Rules card */
+.ac-card{border-color:var(--p)}
+.ac-g{display:grid;gap:12px;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));margin:16px 0}
+.ac-b{border:1.5px dashed var(--b);border-radius:var(--r);padding:16px;background:var(--bg);transition:border-color .15s,background-color .15s}
+.ac-b.drag{border-color:var(--p);background:var(--okb)}
+.ac-b .row{gap:8px}
+.ac-ck{display:flex!important;gap:8px;align-items:flex-start;font-size:.875rem;color:var(--t);margin:6px 0!important}
+.ac-box{background:var(--bg);border:1px solid var(--b);border-radius:var(--r2);padding:10px 12px;margin-top:12px!important}
+.ac-card code,.ac-dlg code{background:var(--bg);border:1px solid var(--b);border-radius:4px;padding:0 4px;font-size:.8125rem}
+button.a:disabled{opacity:.5;cursor:not-allowed;filter:none}
+
+/* Dashboard */
+.ac-nudge{display:flex;gap:16px;align-items:center;justify-content:space-between;flex-wrap:wrap;border-color:var(--p)}
+.ac-4{display:grid;gap:16px;grid-template-columns:repeat(auto-fit,minmax(180px,1fr))}.ac-4>div{min-width:0}
+.ac-t{min-width:520px}.ac-t td,.ac-t th{padding:8px 8px}
+.ac-up{list-style:none;padding:0;margin:8px 0 0}.ac-up li{padding:8px 0;border-top:1px solid var(--b);margin:0}
+
+/* Calendar */
+.cal .ac-hol{background:var(--holb);color:var(--hol);font-weight:600}
+.cal .ac-ex{background:var(--exb);color:var(--ex);font-weight:600}
+.cal .ac-ex2{box-shadow:inset 0 -3px 0 var(--ex)}
+.cal .ac-off{opacity:.4}
+.cal .ac-today{font-weight:700;text-decoration:underline;text-underline-offset:3px}
+.cal .ac-n{position:absolute;left:0;right:0;bottom:1px;font-size:.625rem;line-height:1;color:var(--m);font-weight:600}
+.ac-leg{display:flex;flex-wrap:wrap;gap:6px 16px;margin-top:12px}.ac-leg span{display:inline-flex;align-items:center;gap:6px}
+.ac-leg i{width:12px;height:12px;border-radius:3px;display:inline-block}
+.ac-k-p{background:var(--okb);border:1px solid var(--ok)}.ac-k-a{background:var(--db);border:1px solid var(--d)}.ac-k-h{background:var(--holb);border:1px solid var(--hol)}.ac-k-e{background:var(--exb);border:1px solid var(--ex)}.ac-k-o{background:var(--bg);border:1px solid var(--b);opacity:.6}
+.alert.ac-a-hol{background:var(--holb);color:var(--hol)}.alert.ac-a-ex{background:var(--exb);color:var(--ex)}
+.pill.ac-p-hol{background:var(--holb);color:var(--hol)}.pill.ac-p-ex{background:var(--exb);color:var(--ex)}
+
+/* Timetable view */
+.tgh .pill{margin-top:4px;font-size:.6875rem;padding:1px 8px}
+.dc.ac-dim .sl{opacity:.35}
+
+/* Review dialog */
+dialog.ac-dlg{background:var(--c);color:var(--t);border:1px solid var(--b);border-radius:var(--r);padding:24px;width:min(980px,calc(100% - 24px));max-height:calc(100dvh - 32px);overflow:auto}
+dialog.ac-dlg::backdrop{background:rgba(0,0,0,.5)}
+dialog.ac-dlg h2{font-size:1.5rem;margin:0}
+.ac-top{display:flex;justify-content:space-between;align-items:flex-start;gap:12px;margin-bottom:12px}
+.ac-x{width:44px;height:44px;flex:none;display:grid;place-items:center;background:none;border:1px solid var(--b);border-radius:var(--r2);color:var(--t);cursor:pointer;font-size:1.25rem}
+.ac-ed input,.ac-ed select{min-height:40px;padding:6px 8px}
+.ac-ed input[type=time]{width:118px}.ac-ed input[type=date]{width:150px}
+.ac-ed td{padding:6px 4px;vertical-align:middle}
+.ac-ed button.a.x{min-height:40px;padding:6px 12px}
+.ac-load{display:flex;gap:14px;align-items:center;padding:32px 4px;font-weight:600}
+.ac-spin{width:28px;height:28px;border:3px solid var(--b);border-top-color:var(--p);border-radius:50%;animation:acsp .8s linear infinite;flex:none}
+@keyframes acsp{to{transform:rotate(360deg)}}
+@media(prefers-reduced-motion:reduce){.ac-spin{animation:none!important;border-top-color:var(--b)}}

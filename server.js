@@ -1,0 +1,191 @@
+const fs = require('fs'), path = require('path'), crypto = require('crypto');
+const express = require('express'), helmet = require('helmet'), rateLimit = require('express-rate-limit'), compression = require('compression'), multer = require('multer');
+const cfg = require('./lib/config'), db = require('./lib/db'), auth = require('./lib/auth'), mail = require('./lib/mail'), legal = require('./lib/legal'), authpages = require('./lib/authpages'), academic = require('./lib/academic');
+
+const app = express();
+app.disable('x-powered-by'); app.set('trust proxy', 1);
+
+/* ---------- Page shell: original index.html is served as-is; we only append links/scripts ---------- */
+const PUB = path.join(__dirname, 'public');
+const raw = fs.readFileSync(path.join(PUB, 'index.html'), 'utf8');
+const pick = (re) => { const m = raw.match(re); if (!m) throw new Error('index.html structure changed: ' + re); return m[0]; };
+const style = pick(/<style>[\s\S]*?<\/style>/), fonts = pick(/<link href="https:\/\/fonts\.googleapis[^>]*>/);
+const headerHtml = pick(/<header class="site">[\s\S]*?<\/header>/), footerOrig = pick(/<footer class="site">[\s\S]*?<\/footer>/);
+const links = ['privacy', 'terms', 'cookies', 'disclaimer'].map(p => `<a href="/${p}">${p[0].toUpperCase() + p.slice(1)}</a>`).join('');
+if (!footerOrig.includes('</nav></footer>')) throw new Error('footer changed');
+const footer = footerOrig.replace('</nav></footer>', `${links}</nav><p>© ${new Date().getFullYear()} ${cfg.operator}. All rights reserved.</p></footer>`);
+const indexHtml = raw.replace(footerOrig, footer).replace('</head>', '<link rel="stylesheet" href="/css/extras.css"><link rel="stylesheet" href="/css/academic.css"></head>').replace('</body>', '<script src="/js/site-extras.js" defer></script><script src="/js/academic.js" defer></script></body>');
+const fixHash = s => s.replace(/href="#(\w+)"/g, 'href="/#$1"');
+const layout = (title, body, { noindex = false, desc = '' } = {}) => `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"><title>${title} – ${cfg.site}</title><meta name="description" content="${desc || title}">${noindex ? '<meta name="robots" content="noindex">' : ''}<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>${fonts}<meta name="theme-color" content="#f5f2ea">${style}<link rel="stylesheet" href="/css/extras.css"></head><body><a class="skip" href="#main">Skip to main content</a>${fixHash(headerHtml)}<main id="main"><div class="page">${body}</div></main>${fixHash(footer)}<script src="/js/shell.js"></script></body></html>`;
+const errPage = (code, msg) => layout(code + ' ' + msg, `<section><h1>${code}</h1><p>${msg}</p><p><a class="btn" href="/">Back to Skip Smart</a></p></section>`, { noindex: true });
+
+/* ---------- Security middleware ---------- */
+app.use(helmet({
+  contentSecurityPolicy: { useDefaults: false, directives: {
+    defaultSrc: ["'self'"],
+    // The app's existing markup uses inline scripts/handlers, so 'unsafe-inline' is needed for scripts.
+    scriptSrc: ["'self'", "'unsafe-inline'"], scriptSrcAttr: ["'unsafe-inline'"],
+    styleSrc: ["'self'", "'unsafe-inline'", 'https://fonts.googleapis.com'], fontSrc: ['https://fonts.gstatic.com'],
+    imgSrc: ["'self'", 'data:'], connectSrc: ["'self'"], objectSrc: ["'none'"], baseUri: ["'self'"], formAction: ["'self'"], frameAncestors: ["'none'"],
+    ...(cfg.prod ? { upgradeInsecureRequests: [] } : {}) } },
+  crossOriginEmbedderPolicy: false, referrerPolicy: { policy: 'strict-origin-when-cross-origin' },
+  hsts: cfg.prod ? { maxAge: 31536000, includeSubDomains: true } : false,
+}));
+app.use((_q, res, next) => { res.set('Permissions-Policy', 'geolocation=(), camera=(), microphone=(), payment=()'); next(); });
+app.use(compression());
+app.use((req, res, next) => { const t = Date.now(); res.on('finish', () => console.log(`${req.method} ${req.path.slice(0, 80)} ${res.statusCode} ${Date.now() - t}ms`)); next(); });
+if (cfg.prod) app.use((req, res, next) => req.secure ? next() : res.redirect(308, cfg.url + req.originalUrl));
+app.use(rateLimit({ windowMs: 15 * 60e3, limit: 600, standardHeaders: true, legacyHeaders: false }));
+app.use(auth.loadUser);
+
+// CSRF defence: SameSite cookies + same-origin check on every state-changing request.
+app.use((req, res, next) => {
+  if (['GET', 'HEAD', 'OPTIONS'].includes(req.method)) return next();
+  const o = req.get('origin');
+  if (o) { try { if (new URL(o).host !== req.get('host')) throw 0; } catch { return res.status(403).json({ error: 'Cross-site request blocked.' }); } }
+  else if (!['same-origin', 'none', undefined].includes(req.get('sec-fetch-site'))) return res.status(403).json({ error: 'Cross-site request blocked.' });
+  next();
+});
+const json = [express.json({ limit: '512kb' }), (req, res, next) => req.is('json') ? (req.body = req.body || {}, next()) : res.status(415).json({ error: 'JSON required.' })];
+const authLimit = rateLimit({ windowMs: 15 * 60e3, limit: +process.env.AUTH_LIMIT || 20, standardHeaders: true, legacyHeaders: false, message: { error: 'Too many attempts. Try again later.' } });
+
+/* ---------- Validation helpers ---------- */
+const clean = (s, n) => String(s ?? '').replace(/[\u0000-\u001f\u007f]/g, ' ').trim().slice(0, n);
+const normEmail = s => clean(s, 254).toLowerCase();
+const okEmail = s => /^[^\s@]{1,64}@[^\s@]{1,190}\.[^\s@]{2,}$/.test(s);
+const weak = new Set(['password', 'password1', 'password123', '1234567890', '12345678910', 'qwertyuiop', 'iloveyou123', 'letmein1234', 'admin12345']);
+const pwError = (p, email) => typeof p !== 'string' || p.length < 10 ? 'Password must be at least 10 characters.' : p.length > 128 ? 'Password is too long (max 128).' : (weak.has(p.toLowerCase()) || p.toLowerCase() === email) ? 'That password is too easy to guess.' : null;
+const DUMMY = auth.hash('dummy-password-for-timing');
+
+/* ---------- Account API ---------- */
+app.get('/api/me', (req, res) => { res.set('Cache-Control', 'no-store'); res.json({ user: req.user && { email: req.user.email, name: req.user.name } }); });
+
+app.post('/api/register', authLimit, json, async (req, res) => {
+  const email = normEmail(req.body.email), name = clean(req.body.name, 60), pw = req.body.password;
+  if (!okEmail(email)) return res.status(400).json({ error: 'Enter a valid email address.' });
+  const pe = pwError(pw, email); if (pe) return res.status(400).json({ error: pe });
+  if (req.body.agree !== true) return res.status(400).json({ error: 'You must confirm you are 18+ and accept the Terms and Privacy Policy.' });
+  if (db.prepare('select 1 from users where email=?').get(email)) return res.status(409).json({ error: 'An account with this email already exists. Try signing in.' });
+  const now = Date.now(), r = db.prepare('insert into users(email,name,pass,created,last_login,consent_version,consent_at) values(?,?,?,?,?,?,?)').run(email, name, await auth.hash(pw), now, now, cfg.policyVersion, now);
+  auth.startSession(res, r.lastInsertRowid); res.status(201).json({ user: { email, name } });
+});
+
+app.post('/api/login', authLimit, json, async (req, res) => {
+  const email = normEmail(req.body.email), pw = typeof req.body.password === 'string' ? req.body.password.slice(0, 200) : '';
+  const u = db.prepare('select * from users where email=?').get(email), generic = { error: 'Incorrect email or password.' };
+  if (!u) { await auth.verify(pw, await DUMMY); return res.status(401).json(generic); }
+  if (u.locked_until > Date.now()) return res.status(429).json({ error: 'Too many failed attempts. Try again in 15 minutes.' });
+  if (!(await auth.verify(pw, u.pass))) {
+    const f = u.failed + 1; db.prepare('update users set failed=?, locked_until=? where id=?').run(f >= 5 ? 0 : f, f >= 5 ? Date.now() + 15 * 60e3 : 0, u.id);
+    return res.status(401).json(generic);
+  }
+  db.prepare('update users set failed=0, locked_until=0, last_login=? where id=?').run(Date.now(), u.id);
+  auth.startSession(res, u.id); res.json({ user: { email: u.email, name: u.name } });
+});
+
+app.post('/api/logout', (req, res) => { auth.endSession(req, res); res.json({ ok: true }); });
+
+app.post('/api/password', auth.need, json, async (req, res) => {
+  const u = db.prepare('select * from users where id=?').get(req.user.id), pe = pwError(req.body.next, u.email);
+  if (!(await auth.verify(String(req.body.current || ''), u.pass))) return res.status(401).json({ error: 'Current password is incorrect.' });
+  if (pe) return res.status(400).json({ error: pe });
+  db.prepare('update users set pass=? where id=?').run(await auth.hash(req.body.next), u.id);
+  db.prepare('delete from sessions where user_id=?').run(u.id); auth.startSession(res, u.id); res.json({ ok: true });
+});
+
+app.post('/api/forgot', authLimit, json, (req, res) => {
+  const email = normEmail(req.body.email), u = okEmail(email) && db.prepare('select id,email from users where email=?').get(email), out = { ok: true };
+  if (u) {
+    const t = crypto.randomBytes(32).toString('base64url');
+    db.prepare('delete from resets where user_id=?').run(u.id);
+    db.prepare('insert into resets(hash,user_id,expires) values(?,?,?)').run(auth.sha(t), u.id, Date.now() + 36e5);
+    const link = `${cfg.url}/#reset=${t}`;
+    mail(u.email, 'Reset your Skip Smart password', `Open this link within 1 hour to choose a new password:\n\n${link}\n\nIf you did not ask for this, ignore this email.`);
+    if (!cfg.prod && !cfg.smtp) out.devLink = link;
+  }
+  res.json(out); // same response whether or not the account exists
+});
+
+app.post('/api/reset', authLimit, json, async (req, res) => {
+  const r = db.prepare('select r.user_id, u.email from resets r join users u on u.id=r.user_id where r.hash=? and r.expires>?').get(auth.sha(String(req.body.token || '')), Date.now());
+  if (!r) return res.status(400).json({ error: 'This reset link is invalid or has expired.' });
+  const pe = pwError(req.body.password, r.email); if (pe) return res.status(400).json({ error: pe });
+  db.prepare('update users set pass=?, failed=0, locked_until=0 where id=?').run(await auth.hash(req.body.password), r.user_id);
+  db.prepare('delete from resets where user_id=?').run(r.user_id); db.prepare('delete from sessions where user_id=?').run(r.user_id);
+  res.json({ ok: true });
+});
+
+app.post('/api/account/delete', auth.need, authLimit, json, async (req, res) => {
+  const u = db.prepare('select * from users where id=?').get(req.user.id);
+  if (!(await auth.verify(String(req.body.password || ''), u.pass))) return res.status(401).json({ error: 'Password is incorrect.' });
+  db.prepare('delete from users where id=?').run(u.id); // cascades to sessions, data, resets, feedback
+  auth.endSession(req, res); res.json({ ok: true });
+});
+
+app.get('/api/export', auth.need, (req, res) => {
+  const u = db.prepare('select email,name,created,last_login,consent_version,consent_at from users where id=?').get(req.user.id);
+  const d = db.prepare('select json,updated from app_data where user_id=?').get(req.user.id);
+  res.set({ 'Content-Disposition': 'attachment; filename="skip-smart-my-data.json"', 'Cache-Control': 'no-store' });
+  res.json({ exportedAt: new Date().toISOString(), account: u, attendanceData: d ? JSON.parse(d.json) : null, feedback: db.prepare('select name,email,role,rating,message,created from feedback where user_id=?').all(req.user.id) });
+});
+
+/* ---------- Synced attendance data ---------- */
+app.get('/api/data', auth.need, (req, res) => { res.set('Cache-Control', 'no-store'); const d = db.prepare('select json,updated from app_data where user_id=?').get(req.user.id); res.json(d ? { data: d.json, updatedAt: d.updated } : { data: null, updatedAt: null }); });
+app.put('/api/data', auth.need, json, (req, res) => {
+  let o; try { o = JSON.parse(req.body.data); } catch { return res.status(400).json({ error: 'Invalid data.' }); }
+  if (!o || typeof o !== 'object' || Array.isArray(o) || typeof o.sems !== 'object') return res.status(400).json({ error: 'Invalid data.' });
+  const now = Date.now(); db.prepare('insert into app_data(user_id,json,updated) values(?,?,?) on conflict(user_id) do update set json=excluded.json, updated=excluded.updated').run(req.user.id, JSON.stringify(o), now);
+  res.json({ ok: true, updatedAt: now });
+});
+app.delete('/api/data', auth.need, (req, res) => { db.prepare('delete from app_data where user_id=?').run(req.user.id); res.json({ ok: true }); });
+
+/* ---------- Academic data upload (Rules → Your academic data) ---------- */
+// Excel files are unpacked here; photos/PDFs are read by Claude only when ANTHROPIC_API_KEY is set. Nothing is stored.
+const acLimit = rateLimit({ windowMs: 60 * 60e3, limit: +process.env.ACADEMIC_LIMIT || 30, standardHeaders: true, legacyHeaders: false, message: { error: 'Too many uploads. Please try again in an hour.' } });
+const acUpload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 10 * 1024 * 1024, files: 1, fields: 4, fieldSize: 200 } }).single('file');
+app.get('/api/academic/status', (_q, res) => res.set('Cache-Control', 'no-store').json({ ai: academic.aiEnabled() }));
+app.post('/api/academic/read', acLimit, (req, res, next) => req.is('multipart/form-data') ? acUpload(req, res, next) : json[0](req, res, err => err ? next(err) : json[1](req, res, next)), async (req, res, next) => {
+  try { res.set('Cache-Control', 'no-store').json(await academic.read({ kind: req.body.kind, today: req.body.today, file: req.file, text: req.body.text })); }
+  catch (e) { if (e.expose) return res.status(e.status).json({ error: e.message }); next(e); }
+});
+
+/* ---------- Feedback form (the existing form posts to /process.php) ---------- */
+const fbLimit = rateLimit({ windowMs: 60 * 60e3, limit: 8, standardHeaders: true, legacyHeaders: false, message: { error: 'Too many submissions. Please try later.' } });
+app.post('/process.php', fbLimit, multer({ limits: { fields: 10, fileSize: 0, files: 0, fieldSize: 2000 } }).none(), (req, res) => {
+  const b = req.body || {}, name = clean(b.fullname, 80), email = normEmail(b.email), role = ['Student', 'Teacher', 'Parent'].includes(b.role) ? b.role : 'Student', rating = +b.rating, message = clean(b.message, 300);
+  if (name.length < 2 || !okEmail(email) || !(rating >= 1 && rating <= 5) || message.length < 10) return res.status(400).json({ error: 'Please check the form fields.' });
+  db.prepare('insert into feedback(user_id,name,email,role,rating,message,created) values(?,?,?,?,?,?,?)').run(req.user ? req.user.id : null, name, email, role, rating, message, Date.now());
+  res.json({ ok: true });
+});
+
+/* ---------- Pages & static files ---------- */
+const page = (p, title, fn, desc) => { const html = layout(title, fn(), { desc }); app.get(p, (_q, res) => res.set('Cache-Control', 'public, max-age=300').type('html').send(html)); };
+page('/privacy', 'Privacy Policy', legal.privacy, 'How Skip Smart collects, uses and protects your data.');
+page('/terms', 'Terms of Use', legal.terms, 'Terms of use for Skip Smart.');
+page('/cookies', 'Cookie Policy', legal.cookies, 'Cookies and local storage used by Skip Smart.');
+page('/disclaimer', 'Disclaimer', legal.disclaimer, 'Important notes about Skip Smart results.');
+for (const [p, t, fn] of [['/login', 'Sign in', authpages.login], ['/register', 'Create account', authpages.register]]) {
+  const html = layout(t, fn(), { noindex: true });
+  app.get(p, (req, res) => req.user ? res.redirect('/#app') : res.set('Cache-Control', 'no-store').type('html').send(html));
+}
+app.get(['/', '/index.html'], (_q, res) => res.set('Cache-Control', 'no-cache').type('html').send(indexHtml));
+app.get('/healthz', (_q, res) => { db.prepare('select 1').get(); res.json({ ok: true }); });
+app.get('/robots.txt', (_q, res) => res.type('text').send(`User-agent: *\nAllow: /\nDisallow: /api/\nSitemap: ${cfg.url}/sitemap.xml\n`));
+app.get('/sitemap.xml', (_q, res) => res.type('xml').send(`<?xml version="1.0" encoding="UTF-8"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">${['/', '/login', '/register', '/privacy', '/terms', '/cookies', '/disclaimer'].map(p => `<url><loc>${cfg.url}${p}</loc></url>`).join('')}</urlset>`));
+app.get('/.well-known/security.txt', (_q, res) => res.type('text').send(`Contact: mailto:${cfg.email}\nExpires: ${new Date(Date.now() + 365 * 864e5).toISOString()}\nPreferred-Languages: en\nCanonical: ${cfg.url}/.well-known/security.txt\n`));
+for (const d of ['css', 'js']) app.use('/' + d, express.static(path.join(PUB, d), { dotfiles: 'ignore', maxAge: '1h', index: false, redirect: false }));
+app.use((req, res) => res.status(404).type(req.path.startsWith('/api/') ? 'json' : 'html').send(req.path.startsWith('/api/') ? { error: 'Not found' } : errPage(404, 'Page not found')));
+app.use((err, req, res, _next) => {
+  if (err.type === 'entity.too.large') return res.status(413).json({ error: 'Data too large.' });
+  if (err.code === 'LIMIT_FILE_SIZE') return res.status(413).json({ error: 'That file is too large (max 10 MB).' });
+  if (err.type === 'entity.parse.failed' || err.name === 'MulterError') return res.status(400).json({ error: 'Bad request.' });
+  console.error(err); res.status(500).type(req.path.startsWith('/api/') || req.path === '/process.php' ? 'json' : 'html').send(req.path.startsWith('/api/') || req.path === '/process.php' ? { error: 'Server error.' } : errPage(500, 'Something went wrong'));
+});
+
+if (require.main === module) {
+  if (/\[/.test(cfg.operator + cfg.email)) console.warn('WARNING: set OPERATOR_NAME and CONTACT_EMAIL (and GRIEVANCE_OFFICER) so the legal pages show real details.');
+  if (cfg.prod && !cfg.smtp) console.warn('WARNING: SMTP_URL not set, password-reset emails cannot be sent.');
+  if (!academic.aiEnabled()) console.log('Note: ANTHROPIC_API_KEY not set, so timetable/calendar photos and PDFs cannot be read (Excel, CSV and .ics uploads still work).');
+  app.listen(cfg.port, () => console.log(`Skip Smart running on ${cfg.url}`));
+}
+module.exports = app;
