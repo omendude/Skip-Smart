@@ -14,9 +14,17 @@ const headerHtml = pick(/<header class="site">[\s\S]*?<\/header>/), footerOrig =
 const links = ['privacy', 'terms', 'cookies', 'disclaimer'].map(p => `<a href="/${p}">${p[0].toUpperCase() + p.slice(1)}</a>`).join('');
 if (!footerOrig.includes('</nav></footer>')) throw new Error('footer changed');
 const footer = footerOrig.replace('</nav></footer>', `${links}</nav><p>© ${new Date().getFullYear()} ${cfg.operator}. All rights reserved.</p></footer>`);
-const indexHtml = raw.replace(footerOrig, footer).replace('</head>', '<link rel="stylesheet" href="/css/extras.css"><link rel="stylesheet" href="/css/academic.css"></head>').replace('</body>', '<script src="/js/site-extras.js" defer></script><script src="/js/academic.js" defer></script></body>');
+// Content-hashed asset URLs so css/js can be cached long-term (a new deploy changes the ?v=).
+const ver = {};
+for (const d of ['css', 'js']) for (const f of fs.readdirSync(path.join(PUB, d))) ver[`/${d}/${f}`] = crypto.createHash('sha1').update(fs.readFileSync(path.join(PUB, d, f))).digest('hex').slice(0, 10);
+const v = p => `${p}?v=${ver[p]}`;
+// Load Google Fonts without blocking first paint (text shows in the fallback font, then swaps).
+const asyncFonts = fonts.replace('rel="stylesheet"', `rel="stylesheet" media="print" onload="this.media='all'"`) + `<noscript>${fonts}</noscript>`;
+const FAVICON = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 26 26"><rect width="26" height="26" rx="6" fill="#0b5d4b"/><rect x="3" y="10" width="20" height="6" rx="3" fill="#fff" opacity=".35"/><rect x="3" y="10" width="13" height="6" rx="3" fill="#fff"/><rect x="18" y="6" width="2.2" height="14" rx="1.1" fill="#fff"/></svg>';
+const icon = '<link rel="icon" href="/favicon.svg" type="image/svg+xml">';
+const indexHtml = raw.replace(footerOrig, footer).replace(fonts, asyncFonts).replace('</head>', `${icon}<link rel="stylesheet" href="${v('/css/extras.css')}"><link rel="stylesheet" href="${v('/css/academic.css')}"></head>`).replace('</body>', `<script src="${v('/js/site-extras.js')}" defer></script><script src="${v('/js/academic.js')}" defer></script></body>`);
 const fixHash = s => s.replace(/href="#(\w+)"/g, 'href="/#$1"');
-const layout = (title, body, { noindex = false, desc = '' } = {}) => `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"><title>${title} – ${cfg.site}</title><meta name="description" content="${desc || title}">${noindex ? '<meta name="robots" content="noindex">' : ''}<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>${fonts}<meta name="theme-color" content="#f5f2ea">${style}<link rel="stylesheet" href="/css/extras.css"></head><body><a class="skip" href="#main">Skip to main content</a>${fixHash(headerHtml)}<main id="main"><div class="page">${body}</div></main>${fixHash(footer)}<script src="/js/shell.js"></script></body></html>`;
+const layout = (title, body, { noindex = false, desc = '' } = {}) => `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"><title>${title} – ${cfg.site}</title><meta name="description" content="${desc || title}">${noindex ? '<meta name="robots" content="noindex">' : ''}<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>${asyncFonts}${icon}<meta name="theme-color" content="#f5f2ea">${style}<link rel="stylesheet" href="${v('/css/extras.css')}"></head><body><a class="skip" href="#main">Skip to main content</a>${fixHash(headerHtml)}<main id="main"><div class="page">${body.replace('src="/js/auth-pages.js"', `src="${v('/js/auth-pages.js')}"`)}</div></main>${fixHash(footer)}<script src="${v('/js/shell.js')}"></script></body></html>`;
 const errPage = (code, msg) => layout(code + ' ' + msg, `<section><h1>${code}</h1><p>${msg}</p><p><a class="btn" href="/">Back to Skip Smart</a></p></section>`, { noindex: true });
 
 /* ---------- Security middleware ---------- */
@@ -164,8 +172,8 @@ page('/privacy', 'Privacy Policy', legal.privacy, 'How Skip Smart collects, uses
 page('/terms', 'Terms of Use', legal.terms, 'Terms of use for Skip Smart.');
 page('/cookies', 'Cookie Policy', legal.cookies, 'Cookies and local storage used by Skip Smart.');
 page('/disclaimer', 'Disclaimer', legal.disclaimer, 'Important notes about Skip Smart results.');
-for (const [p, t, fn] of [['/login', 'Sign in', authpages.login], ['/register', 'Create account', authpages.register]]) {
-  const html = layout(t, fn(), { noindex: true });
+for (const [p, t, fn, desc] of [['/login', 'Sign in', authpages.login, 'Sign in to Skip Smart to sync your attendance data across devices.'], ['/register', 'Create account', authpages.register, 'Create a free Skip Smart account to save and sync your attendance across devices.']]) {
+  const html = layout(t, fn(), { desc });
   app.get(p, (req, res) => req.user ? res.redirect('/#app') : res.set('Cache-Control', 'no-store').type('html').send(html));
 }
 app.get(['/', '/index.html'], (_q, res) => res.set('Cache-Control', 'no-cache').type('html').send(indexHtml));
@@ -173,7 +181,12 @@ app.get('/healthz', (_q, res) => { db.prepare('select 1').get(); res.json({ ok: 
 app.get('/robots.txt', (_q, res) => res.type('text').send(`User-agent: *\nAllow: /\nDisallow: /api/\nSitemap: ${cfg.url}/sitemap.xml\n`));
 app.get('/sitemap.xml', (_q, res) => res.type('xml').send(`<?xml version="1.0" encoding="UTF-8"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">${['/', '/login', '/register', '/privacy', '/terms', '/cookies', '/disclaimer'].map(p => `<url><loc>${cfg.url}${p}</loc></url>`).join('')}</urlset>`));
 app.get('/.well-known/security.txt', (_q, res) => res.type('text').send(`Contact: mailto:${cfg.email}\nExpires: ${new Date(Date.now() + 365 * 864e5).toISOString()}\nPreferred-Languages: en\nCanonical: ${cfg.url}/.well-known/security.txt\n`));
-for (const d of ['css', 'js']) app.use('/' + d, express.static(path.join(PUB, d), { dotfiles: 'ignore', maxAge: '1h', index: false, redirect: false }));
+app.get(['/favicon.svg', '/favicon.ico'], (_q, res) => res.set('Cache-Control', 'public, max-age=604800').type('image/svg+xml').send(FAVICON));
+for (const d of ['css', 'js']) {
+  const opts = { dotfiles: 'ignore', index: false, redirect: false };
+  const longCache = express.static(path.join(PUB, d), { ...opts, maxAge: '1y', immutable: true }), shortCache = express.static(path.join(PUB, d), { ...opts, maxAge: '1h' });
+  app.use('/' + d, (req, res, next) => (req.query.v && ver[`/${d}${req.path}`] === req.query.v ? longCache : shortCache)(req, res, next));
+}
 app.use((req, res) => res.status(404).type(req.path.startsWith('/api/') ? 'json' : 'html').send(req.path.startsWith('/api/') ? { error: 'Not found' } : errPage(404, 'Page not found')));
 app.use((err, req, res, _next) => {
   if (err.type === 'entity.too.large') return res.status(413).json({ error: 'Data too large.' });
