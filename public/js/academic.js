@@ -1,4 +1,4 @@
-/* Skip Smart – academic data (Rules → "Your academic data").
+/* Skip Smart – academic data (Settings → "Your academic data").
    Students upload their timetable, holiday calendar and exam dates; the calendar, class counts,
    dashboard, skip budget, exam mode and timetable view are then rebuilt from that data.
    Like site-extras.js this is an add-on: index.html is not changed. It extends the app's own
@@ -52,7 +52,16 @@ function sched(from, to) {
   return { by, n, days };
 }
 const ready = () => { const a = A(); return isD(a.start) && isD(a.end) && (cur().slots || []).length > 0; };
-const remaining = () => { const a = A(), t = today(); return sched(t > a.start ? t : a.start, a.end); };
+/* Marks on one day: a second class of the same subject is stored as "id#2" (see app.js) */
+const marksOn = (k, id) => Object.keys(cur().days[k] || {}).filter(q => q.split('#')[0] === id).length;
+/* Classes still to come: like sched, minus the ones already marked today */
+function ahead(from, to) {
+  const r = sched(from, to), t = today();
+  if (from <= t && t <= to) new Set(idsOn(t)).forEach(id => { const n = Math.min(marksOn(t, id), r.by[id]); r.by[id] -= n; r.n -= n; });
+  return r;
+}
+const remaining = () => { const a = A(), t = today(); return ahead(t > a.start ? t : a.start, a.end); };
+window.ssDay = k => ({ kind: kind(k), hol: holOn(k), ex: exOn(k) });
 const nextOf = list => list.filter(e => (e.end || e.start) >= today()).sort((x, y) => x.start < y.start ? -1 : 1)[0];
 
 /* ---------- Calendar (replaces rCal): holidays, exams, semester range and class counts ---------- */
@@ -64,26 +73,18 @@ rCal = function () {
     if (kd === 'class') cl += ids.length; if (kd === 'hol') hd++; if (kd === 'exam') ed++;
     const tag = kd === 'hol' ? 'ac-hol' : kd === 'exam' ? 'ac-ex' : kd === 'off' ? 'ac-off' : ex.length ? 'ac-ex2' : '';
     const note = h ? h.name : ex.length ? ex.map(e => e.name).join(', ') : kd === 'off' ? 'outside semester' : ids.length ? pl(ids.length, 'class') : '';
-    g += `<button type="button" class="${mark} ${tag} ${k === t ? 'ac-today' : ''} ${cal.sel == k ? 'sel' : ''}" aria-pressed="${cal.sel == k}" title="${esc(note)}" aria-label="${d} ${mName}${note ? ', ' + esc(note) : ''}${mark == 'P' ? ', present' : mark == 'A' ? ', absent' : ''}" onclick="cal.sel='${k}';rCal()">${d}${ids.length && !mark ? `<small class="ac-n">${ids.length}</small>` : ''}</button>`;
+    g += `<button type="button" class="${mark} ${tag} ${k === t ? 'ac-today' : ''} ${cal.sel == k ? 'sel' : ''}" data-fk="cal${k}" aria-pressed="${cal.sel == k}" title="${esc(note)}" aria-label="${d} ${mName}${note ? ', ' + esc(note) : ''}${mark == 'P' ? ', present' : mark == 'A' ? ', absent' : ''}" onclick="cal.sel='${k}';rCal()">${d}${ids.length && !mark ? `<small class="ac-n">${ids.length}</small>` : ''}</button>`;
   }
   let day = '';
   if (cal.sel) {
-    const k = cal.sel, wd = D[fromY(k).getDay()], kd = kind(k), ex = exOn(k), h = holOn(k);
-    const list = c.subs.filter(s => (c.tt[wd] || []).includes(s.id));
-    const marked = c.subs.filter(s => (c.days[k] || {})[s.id]);
-    const row = s => { const v = (c.days[k] || {})[s.id]; return `<div class="row" style="margin:6px 0;align-items:center"><span style="min-width:150px">${esc(s.name)}</span><button class="a ${v == 'P' ? '' : 's2'}" onclick="mk('${s.id}','P')">Present</button><button class="a ${v == 'A' ? 'x' : 's2'}" onclick="mk('${s.id}','A')">Absent</button><button class="a s2" onclick="mk('${s.id}','')">Clear</button></div>`; };
-    let body = '';
-    if (kd === 'hol') body = `<div class="alert ac-a-hol">Holiday: ${esc(h.name)}${h.end ? ` (${rng(h.start, h.end)})` : ''}. No classes.</div>` + marked.map(row).join('');
-    else if (kd === 'exam') body = `<div class="alert ac-a-ex">Exam day: ${ex.map(e => esc(e.name + (e.subject ? ' (' + e.subject + ')' : ''))).join(', ')}. Regular classes are off.</div>` + marked.map(row).join('');
-    else if (kd === 'off') body = `<p class="m">Outside your semester (${A().start ? fmtY(A().start) : '?'} – ${A().end ? fmtY(A().end) : '?'}).</p>` + marked.map(row).join('');
-    else body = (ex.length ? `<div class="alert ac-a-ex">${ex.map(e => esc(e.name + (e.subject ? ' (' + e.subject + ')' : ''))).join(', ')}</div>` : '') + (list.length ? list.map(row).join('') : '<p class="m">No classes on this day in your timetable.</p>');
-    day = `<div class="card"><h3>${k} (${wd})</h3>${body}</div>`;
+    const k = cal.sel; // the same Present / Absent list as the Today screen (app.js)
+    day = `<div class="card"><h2 style="font-size:1.25rem;margin:0 0 4px">${fromY(k).toLocaleDateString('en-IN', { weekday: 'long', day: 'numeric', month: 'long' })}</h2>${window.ssDayBody(k)}</div>`;
   }
   const a = A();
   $('t-cal').innerHTML = `<div class="card"><div class="row" style="justify-content:space-between;align-items:center"><button class="a s2" onclick="mv(-1)" aria-label="Previous month">‹</button><b>${new Date(cal.y, cal.m).toLocaleString([], { month: 'long', year: 'numeric' })}</b><button class="a s2" onclick="mv(1)" aria-label="Next month">›</button></div>
 <p class="m" style="margin:8px 0 0;text-align:center">${pl(cl, 'class')} · ${pl(hd, 'holiday')} · ${pl(ed, 'exam day')} this month</p><div class="cal" style="margin-top:10px">${g}</div>
 <div class="ac-leg m"><span><i class="ac-k-p"></i>Present</span><span><i class="ac-k-a"></i>Absent</span><span><i class="ac-k-h"></i>Holiday</span><span><i class="ac-k-e"></i>Exam</span><span><i class="ac-k-o"></i>Outside semester</span><span><b>3</b> = classes that day</span></div><p class="m">Tap a date to mark attendance.</p></div>${day}
-<div class="card"><p class="m">Class days come from your <b>Timetable</b> tab. Holidays, exams and semester dates come from <b>Rules → Your academic data</b>${hasAny() ? '' : ' (nothing uploaded yet)'}.</p>${hasAny() ? upcoming(30) : `<button class="a s2" type="button" onclick="show('rules');document.getElementById('acCard').scrollIntoView({behavior:'smooth'})">Upload holidays &amp; exams</button>`}</div>`;
+<div class="card"><p class="m">Class days come from your <b>Timetable</b> tab. Holidays, exams and semester dates come from <b>Settings → Your academic data</b>${hasAny() ? '' : ' (nothing uploaded yet)'}.</p>${hasAny() ? upcoming(30) : `<button class="a s2" type="button" onclick="show('rules');document.getElementById('acCard').scrollIntoView({behavior:'smooth'})">Upload holidays &amp; exams</button>`}</div>`;
 };
 
 function upcoming(days) {
@@ -101,9 +102,9 @@ exam = function () {
   const t = today(), nx = nextOf(A().exams);
   let date = S.exam, label = '';
   if ((!date || date <= t) && nx) { date = nx.start; label = `<p class="m" style="margin:0 0 6px">Next exam from your exam dates: <b>${esc(nx.name)}</b> on ${fmtY(nx.start)}</p>`; }
-  if (!date) return '<p class="m">Set a date, or upload your exam dates in Rules, to see how many classes you must attend until then.</p>';
+  if (!date) return '<p class="m">Set a date, or upload your exam dates in Settings, to see how many classes you must attend until then.</p>';
   const dl = diff(t, date); if (dl <= 0) return '<p class="m">That date has passed.</p>';
-  const n = sched(t, addD(date, -1)).n;
+  const n = ahead(t, addD(date, -1)).n;
   if (!n) return label + `<p><b>${dl}</b> days left. ${(cur().slots || []).length ? 'No classes are scheduled before then (holidays / exams / semester end).' : 'Fill the timetable to count upcoming classes.'}</p>`;
   const { h, a } = tot(), need = Math.max(0, Math.ceil(T() * (h + n) / 100 - 1e-9) - a);
   return label + (need > n ? `<p><b>${dl}</b> days · ${n} classes left.<br>Even attending all, you'll reach only <b>${f1(pc(a + n, h + n))}</b>.</p>` : `<p><b>${dl}</b> days · ${n} classes left (holidays and exam days excluded).<br>Attend at least <b>${need}</b>, skip at most <b>${n - need}</b> to end at ${T()}%.</p>`);
@@ -118,9 +119,9 @@ rDash = function () {
   const box = $('t-dash'), g = box.querySelector('.g');
   if (auto != null) {
     const inp = box.querySelector('input[type=number]');
-    if (inp) { inp.disabled = true; const lb = inp.previousElementSibling; if (lb && lb.tagName === 'LABEL') lb.textContent = 'Total classes this semester (from your timetable & calendar)'; inp.insertAdjacentHTML('afterend', '<span class="m" style="display:block;margin-top:4px">Classes held so far + classes still scheduled. Change it in Rules → Your academic data.</span>'); }
+    if (inp) { inp.disabled = true; const lb = inp.previousElementSibling; if (lb && lb.tagName === 'LABEL') lb.textContent = 'Total classes this semester (from your timetable & calendar)'; inp.insertAdjacentHTML('afterend', '<span class="m" style="display:block;margin-top:4px">Classes held so far + classes still scheduled. Change it in Settings → Your academic data.</span>'); }
   }
-  if (g) g.insertAdjacentHTML('afterend', hasAny() ? glance() : `<div class="card ac-nudge"><div><b>Make Skip Smart match your college</b><p class="m" style="margin:4px 0 0">Upload your timetable, holiday calendar and exam dates. Your calendar, class counts and skip budget will update from them.</p></div><button class="a" type="button" onclick="show('rules');document.getElementById('acCard').scrollIntoView({behavior:'smooth'})">Upload in Rules</button></div>`);
+  if (g) g.insertAdjacentHTML('afterend', hasAny() ? glance() : `<div class="card ac-nudge"><div><b>Make Skip Smart match your college</b><p class="m" style="margin:4px 0 0">Upload your timetable, holiday calendar and exam dates. Your calendar, class counts and skip budget will update from them.</p></div><button class="a" type="button" onclick="show('rules');document.getElementById('acCard').scrollIntoView({behavior:'smooth'})">Upload files</button></div>`);
 };
 function glance() {
   const a = A(), t = today(), r = ready() ? remaining() : null, nh = nextOf(a.holidays), ne = nextOf(a.exams), c = cur();
@@ -128,7 +129,7 @@ function glance() {
   const subs = r ? c.subs.map(s => { const x = st(s), rem = r.by[s.id] || 0, can = Math.floor(x.a + rem - T() / 100 * (x.h + rem) + 1e-9); return { s, x, rem, can }; }).filter(o => o.rem || o.x.h) : [];
   return `<div class="card ac-glance"><h3>Semester at a glance · from your academic data</h3><div class="ac-4">
 <div><div class="m">Semester</div><div class="k">${prog == null ? '—' : Math.round(prog) + '%'}</div><div class="m">${isD(a.start) ? fmtY(a.start) : '?'} – ${isD(a.end) ? fmtY(a.end) : '?'}</div>${prog == null ? '' : `<div class="bar" style="margin:8px 0 0"><i style="width:${prog}%;background:var(--p)"></i></div>`}</div>
-<div><div class="m">Classes still scheduled</div><div class="k">${r ? r.n : '—'}</div><div class="m">${r ? `on ${pl(r.days, 'class day')}` : (cur().slots || []).length ? 'Set semester dates in Rules' : 'Upload your timetable'}</div></div>
+<div><div class="m">Classes still scheduled</div><div class="k">${r ? r.n : '—'}</div><div class="m">${r ? `on ${pl(r.days, 'class day')}` : (cur().slots || []).length ? 'Set semester dates in Settings' : 'Upload your timetable'}</div></div>
 <div><div class="m">Next holiday</div><div class="k">${nh ? (nh.start <= t ? 'Today' : pl(diff(t, nh.start), 'day')) : '—'}</div><div class="m">${nh ? esc(nh.name) + ' · ' + rng(nh.start, nh.end) : 'None uploaded'}</div></div>
 <div><div class="m">Next exam</div><div class="k">${ne ? (ne.start <= t ? 'Today' : pl(diff(t, ne.start), 'day')) : '—'}</div><div class="m">${ne ? esc(ne.name) + ' · ' + rng(ne.start, ne.end) : 'None uploaded'}</div></div></div>
 ${subs.length ? `<div class="tw" style="margin-top:12px"><table class="ac-t"><thead><tr><th scope="col">Subject</th><th scope="col">Now</th><th scope="col">Classes left</th><th scope="col">If you attend all</th><th scope="col">Can still skip this semester</th></tr></thead><tbody>${subs.map(o => `<tr><td>${esc(o.s.name)}</td><td>${f1(pc(o.x.a, o.x.h))}</td><td>${o.rem}</td><td>${f1(pc(o.x.a + o.rem, o.x.h + o.rem))}</td><td>${o.can >= 0 ? `<span class="pill ${o.can <= 1 ? 'w' : 'ok'}">${pl(o.can, 'class')}</span>` : `<span class="pill d">Can't reach ${T()}%</span>`}</td></tr>`).join('')}</tbody></table></div>` : ''}</div>`;
@@ -150,11 +151,12 @@ rTT = function () {
   });
 };
 
-/* ---------- Rules: the upload section ---------- */
+/* ---------- Settings: the upload section ---------- */
 const _rRules = rRules;
 rRules = function () {
   _rRules();
-  $('t-rules').insertAdjacentHTML('afterbegin', rulesCard());
+  const first = $('collegeCard'); // the college's minimum comes first, then the uploads
+  if (first) first.insertAdjacentHTML('afterend', rulesCard()); else $('t-rules').insertAdjacentHTML('afterbegin', rulesCard());
 };
 function rulesCard() {
   const a = A(), c = cur(), sl = c.slots || [], src = k => a.src[k] ? `<br><span class="m">From ${esc(a.src[k].name)} · ${new Date(a.src[k].at).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' })}</span>` : '';
@@ -162,7 +164,7 @@ function rulesCard() {
   const hint = k => !SRV ? (k === 'timetable' ? 'CSV or text file' : 'CSV, text or .ics file') : AI ? `Photo, PDF, Excel, CSV${k === 'timetable' ? '' : ', .ics'}` : `Excel, CSV${k === 'timetable' ? '' : ', .ics'} (photo/PDF reading is not switched on)`;
   const block = (k, title, status) => `<div class="ac-b" data-drop="${k}"><b>${title}</b><p class="m" style="margin:6px 0 10px">${status}</p><div class="row"><button class="a" type="button" data-ac="up" data-k="${k}">Upload file</button><button class="a s2" type="button" data-ac="paste" data-k="${k}">Paste text</button><button class="a s2" type="button" data-ac="edit" data-k="${k}">${k === 'timetable' ? 'Edit' : 'Add / edit'}</button></div><p class="m" style="margin:8px 0 0">${hint(k)} · or drop a file here</p></div>`;
   return `<div class="card ac-card" id="acCard"><h3>Your academic data · ${esc(S.sem)}</h3>
-<p class="m" style="margin-top:0">Upload your timetable, holiday calendar and exam dates. You check what was read, then apply it. Skip Smart then rebuilds your <b>calendar</b>, counts your <b>classes</b> (held, remaining, per subject), and updates the <b>dashboard</b>, skip budget, exam mode and timetable.</p>
+<p class="m" style="margin-top:0">Upload your timetable, holiday calendar and exam dates. You check what was read, then apply it. Skip Smart then rebuilds your <b>calendar</b>, counts your <b>classes</b> (held, remaining, per subject), and updates <b>Today</b>, your skip budget, exam mode and timetable.</p>
 ${msg ? `<div class="alert ${msg.ok ? 's' : ''}" role="status">${msg.text}${msg.ok && msg.held ? ` <button class="a s2" type="button" data-ac="held">Count classes held from timetable</button>` : ''}</div>` : ''}
 <div class="row"><div><label for="acS">Semester starts</label><input type="date" id="acS" value="${esc(a.start)}"></div><div><label for="acE">Last day of classes</label><input type="date" id="acE" value="${esc(a.end)}"></div><label class="ac-ck"><input type="checkbox" id="acX" ${a.examBlocks ? 'checked' : ''}> No regular classes on exam days</label></div>
 <div class="ac-g">
@@ -396,7 +398,7 @@ function apply() {
 function heldDialog() {
   const a = A(), c = cur(); if (!isD(a.start)) return;
   const y = addD(today(), -1), to = isD(a.end) && a.end < y ? a.end : y, ps = sched(a.start, to);
-  const rows = c.subs.map(s => { let marked = 0; for (const k in c.days) if (k >= a.start && k <= to && c.days[k][s.id]) marked++; const n = Math.max(0, (ps.by[s.id] || 0) - marked); return { s, n, marked }; }).filter(r => r.n || (ps.by[r.s.id] || 0));
+  const rows = c.subs.map(s => { let marked = 0; for (const k in c.days) if (k >= a.start && k <= to) marked += marksOn(k, s.id); const n = Math.max(0, (ps.by[s.id] || 0) - marked); return { s, n, marked }; }).filter(r => r.n || (ps.by[r.s.id] || 0));
   R = { k: 'held', rows };
   shell('Count classes held from your timetable', `<p class="m">From ${fmtY(a.start)} to ${fmtY(to)}, leaving out holidays and exam days. Days you already marked in the Calendar are not counted twice.</p>
 <div class="tw"><table class="ac-t"><thead><tr><th scope="col">Subject</th><th scope="col">Held now</th><th scope="col">Held from timetable</th><th scope="col">Attended now</th></tr></thead><tbody>${rows.map(r => `<tr><td>${esc(r.s.name)}</td><td>${+r.s.held || 0}</td><td><b>${r.n}</b></td><td>${+r.s.att || 0}</td></tr>`).join('') || '<tr><td colspan="4">No past classes found.</td></tr>'}</tbody></table></div>
@@ -441,6 +443,7 @@ document.addEventListener('drop', e => { const z = e.target.closest && e.target.
 $('sem').addEventListener('change', () => { msg = null; });
 
 /* ---------- start ---------- */
+const drawCal = rCal; rCal = () => window.ssKeep ? window.ssKeep(drawCal) : drawCal();
 all();
 fetch('/api/academic/status', { credentials: 'same-origin' }).then(r => r.ok ? r.json() : null).then(j => { if (j) { SRV = true; AI = !!j.ai; rRules(); } }).catch(() => {});
 })();

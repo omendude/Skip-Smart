@@ -2,7 +2,7 @@
    The calculator code is untouched; sync works by watching its localStorage key. */
 (() => {
 'use strict';
-const KEY = 'ae2', SYNC = 'ss-sync', CONS = 'ss-consent', isApp = !!document.getElementById('t-dash');
+const KEY = 'ae2', SYNC = 'ss-sync', DIRTY = 'ss-unsent', CONS = 'ss-consent', isApp = !!document.getElementById('t-dash');
 const ST = Storage.prototype, rawSet = ST.setItem, rawRm = ST.removeItem;
 let user = null, timer = null;
 const H = { 'Content-Type': 'application/json' };
@@ -21,20 +21,27 @@ try { if (!localStorage.getItem(CONS)) {
 
 if (!isApp) return;
 
-/* ---- Sync with account ---- */
+/* ---- Sync with account ----
+   DIRTY marks edits the account has not received yet (made offline, or the request failed), so they are
+   sent later and never silently replaced by older account data. Only real edits count, not redraws on load. */
+let touched = false; ['pointerdown', 'keydown'].forEach(t => addEventListener(t, () => { touched = true; }, { capture: true, once: true }));
 async function push() {
   clearTimeout(timer); timer = null; const v = localStorage.getItem(KEY); if (!v || !user) return;
-  const r = await api('/api/data', 'PUT', { data: v }); if (r.ok) rawSet.call(localStorage, SYNC, String(r.d.updatedAt));
+  const r = await api('/api/data', 'PUT', { data: v });
+  if (r.ok) { rawSet.call(localStorage, SYNC, String(r.d.updatedAt)); if (localStorage.getItem(KEY) === v) rawRm.call(localStorage, DIRTY); }
 }
-ST.setItem = function (k, v) { rawSet.call(this, k, v); if (k === KEY && user) { clearTimeout(timer); timer = setTimeout(push, 800); } };
-ST.removeItem = function (k) { rawRm.call(this, k); if (k === KEY && user) { rawRm.call(this, SYNC); fetch('/api/data', { method: 'DELETE', keepalive: true, credentials: 'same-origin' }); } };
+ST.setItem = function (k, v) {
+  if (k === KEY && touched && (user || localStorage.getItem(SYNC)) && this.getItem(k) !== v) rawSet.call(this, DIRTY, '1');
+  rawSet.call(this, k, v); if (k === KEY && user) { clearTimeout(timer); timer = setTimeout(push, 800); } };
+ST.removeItem = function (k) { rawRm.call(this, k); if (k === KEY) rawRm.call(this, DIRTY); if (k === KEY && user) { rawRm.call(this, SYNC); fetch('/api/data', { method: 'DELETE', keepalive: true, credentials: 'same-origin' }); } };
 addEventListener('pagehide', () => { if (timer && user) { const v = localStorage.getItem(KEY); clearTimeout(timer); timer = null; if (v) fetch('/api/data', { method: 'PUT', keepalive: true, credentials: 'same-origin', headers: H, body: JSON.stringify({ data: v }) }); } });
 async function sync(interactive) {
   const r = await api('/api/data'); if (!r.ok) return false; const local = localStorage.getItem(KEY);
   if (r.d.data == null) { if (local) await push(); return false; }
-  if (localStorage.getItem(SYNC) === String(r.d.updatedAt)) return false;
-  if (interactive && local && local !== r.d.data && !confirm('Your account already has saved attendance data.\n\nOK = load your account data (replaces the data on this device).\nCancel = keep this device\'s data and overwrite your account data.')) { await push(); return false; }
-  rawSet.call(localStorage, KEY, r.d.data); rawSet.call(localStorage, SYNC, String(r.d.updatedAt)); location.reload(); return true;
+  const unsent = !!localStorage.getItem(DIRTY);
+  if (localStorage.getItem(SYNC) === String(r.d.updatedAt)) { if (unsent) await push(); return false; }
+  if ((interactive || unsent) && local && local !== r.d.data && !confirm((unsent ? 'Your account was changed on another device, and this device has changes that were not synced yet.' : 'Your account already has saved attendance data.') + '\n\nOK = load your account data (replaces the data on this device).\nCancel = keep this device\'s data and overwrite your account data.')) { await push(); return false; }
+  rawSet.call(localStorage, KEY, r.d.data); rawSet.call(localStorage, SYNC, String(r.d.updatedAt)); rawRm.call(localStorage, DIRTY); location.reload(); return true;
 }
 
 /* ---- Account button + dialog ---- */
@@ -66,7 +73,10 @@ dlg.addEventListener('click', async e => {
   if (t.dataset.v) return t.dataset.v === 'up' ? (location.href = '/register') : t.dataset.v === 'in' ? (location.href = '/login') : view(t.dataset.v);
   const a = t.dataset.a;
   if (a === 'close') dlg.close();
-  if (a === 'out') { await api('/api/logout', 'POST'); rawRm.call(localStorage, KEY); rawRm.call(localStorage, SYNC); location.reload(); }
+  if (a === 'out') { // never wipe this device before the account has everything
+    if (localStorage.getItem(DIRTY)) await push();
+    const r = localStorage.getItem(DIRTY) ? { ok: false } : await api('/api/logout', 'POST'); if (!r.ok) return alert('You’re offline, so signing out would lose changes that aren’t synced yet. Try again when you’re connected.');
+    [KEY, SYNC, DIRTY].forEach(k => rawRm.call(localStorage, k)); location.reload(); }
   if (a === 'export') { const r = await fetch('/api/export', { credentials: 'same-origin' }); if (!r.ok) return; const u = URL.createObjectURL(await r.blob()); const l = el('a', { href: u, download: 'skip-smart-my-data.json' }); document.body.append(l); l.click(); l.remove(); URL.revokeObjectURL(u); }
 });
 dlg.addEventListener('submit', async e => {
@@ -78,8 +88,11 @@ dlg.addEventListener('submit', async e => {
   if (k === 'forgot') { const r = await api('/api/forgot', 'POST', { email: val('f-e') }); say(f, r.ok ? 'If an account exists for that email, a reset link has been sent.' + (r.d.devLink ? ' (Dev mode link: ' + r.d.devLink + ')' : '') : r.d.error, r.ok); return; }
   if (k === 'reset') { const r = await api('/api/reset', 'POST', { token: dlg.dataset.token, password: val('r-p') }); if (r.ok) view('in', ''), say(dlg.querySelector('form'), 'Password changed. Please sign in.', true); else say(f, r.d.error); return; }
   if (k === 'pw') { const r = await api('/api/password', 'POST', { current: val('c-c'), next: val('c-n') }); say(f, r.ok ? 'Password changed.' : r.d.error, r.ok); if (r.ok) f.reset(); return; }
-  if (k === 'del') { if (!confirm('Delete your account permanently? This cannot be undone.')) return; const r = await api('/api/account/delete', 'POST', { password: val('d-p') }); if (!r.ok) return say(f, r.d.error); rawRm.call(localStorage, KEY); rawRm.call(localStorage, SYNC); location.reload(); }
+  if (k === 'del') { if (!confirm('Delete your account permanently? This cannot be undone.')) return; const r = await api('/api/account/delete', 'POST', { password: val('d-p') }); if (!r.ok) return say(f, r.d.error); [KEY, SYNC, DIRTY].forEach(k => rawRm.call(localStorage, k)); location.reload(); }
 });
+
+/* Back online: pick the session up again and send anything saved meanwhile. */
+addEventListener('online', async () => { const me = await api('/api/me'); if (!me.ok) return; user = me.d.user || null; refresh(); if (user) await sync(false); });
 
 /* ---- Start-up ---- */
 (async () => {

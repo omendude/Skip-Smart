@@ -16,13 +16,22 @@ if (!footerOrig.includes('</nav></footer>')) throw new Error('footer changed');
 const footer = footerOrig.replace('</nav></footer>', `${links}</nav><p>© ${new Date().getFullYear()} ${cfg.operator}. All rights reserved.</p></footer>`);
 // Content-hashed asset URLs so css/js can be cached long-term (a new deploy changes the ?v=).
 const ver = {};
-for (const d of ['css', 'js']) for (const f of fs.readdirSync(path.join(PUB, d))) ver[`/${d}/${f}`] = crypto.createHash('sha1').update(fs.readFileSync(path.join(PUB, d, f))).digest('hex').slice(0, 10);
+for (const d of ['css', 'js', 'icons']) for (const f of fs.readdirSync(path.join(PUB, d))) ver[`/${d}/${f}`] = crypto.createHash('sha1').update(fs.readFileSync(path.join(PUB, d, f))).digest('hex').slice(0, 10);
 const v = p => `${p}?v=${ver[p]}`;
 // Load Google Fonts without blocking first paint (text shows in the fallback font, then swaps).
 const asyncFonts = fonts.replace('rel="stylesheet"', `rel="stylesheet" media="print" onload="this.media='all'"`) + `<noscript>${fonts}</noscript>`;
 const FAVICON = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 26 26"><rect width="26" height="26" rx="6" fill="#0b5d4b"/><rect x="3" y="10" width="20" height="6" rx="3" fill="#fff" opacity=".35"/><rect x="3" y="10" width="13" height="6" rx="3" fill="#fff"/><rect x="18" y="6" width="2.2" height="14" rx="1.1" fill="#fff"/></svg>';
-const icon = '<link rel="icon" href="/favicon.svg" type="image/svg+xml">';
-const indexHtml = raw.replace(footerOrig, footer).replace(fonts, asyncFonts).replace('</head>', `${icon}<link rel="stylesheet" href="${v('/css/extras.css')}"><link rel="stylesheet" href="${v('/css/academic.css')}"></head>`).replace('</body>', `<script src="${v('/js/site-extras.js')}" defer></script><script src="${v('/js/academic.js')}" defer></script></body>`);
+const icon = '<link rel="icon" href="/favicon.svg" type="image/svg+xml"><link rel="manifest" href="/manifest.webmanifest">' + `<link rel="apple-touch-icon" href="${v('/icons/apple-touch-icon.png')}"><meta name="apple-mobile-web-app-title" content="Skip Smart">`;
+// The app's tab bar: bottom of the screen on phones, inside the header on wider screens (public/css/app.css, public/js/app.js).
+const svg = d => `<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`;
+const appNav = `<nav id="appnav" aria-label="App">${[
+  ['today', 'Today', '<rect x="4" y="4" width="16" height="16" rx="3"/><path d="m8.5 12 2.5 2.5 4.5-5"/>'],
+  ['subjects', 'Subjects', '<path d="M4 6h8M4 12h12M4 18h5M19 3v18"/>'],
+  ['calendar', 'Schedule', '<rect x="3" y="5" width="18" height="16" rx="3"/><path d="M3 10h18M8 3v4M16 3v4"/>'],
+  ['planner', 'Plan', '<rect x="5" y="3" width="14" height="18" rx="3"/><path d="M9 7.5h6M9 12h.01M12 12h.01M15 12h.01M9 16h.01M12 16h.01M15 16h.01"/>'],
+  ['settings', 'Settings', '<path d="M4 8h8M18 8h2M4 16h2M12 16h8"/><circle cx="15" cy="8" r="3"/><circle cx="9" cy="16" r="3"/>'],
+].map(([h, t, d]) => `<a href="#${h}">${svg(d)}<span>${t}</span></a>`).join('')}</nav>`;
+const indexHtml = raw.replace(footerOrig, footer).replace(headerHtml, headerHtml.replace('</header>', appNav + '</header>')).replace(fonts, asyncFonts).replace('</head>', `${icon}<link rel="stylesheet" href="${v('/css/extras.css')}"><link rel="stylesheet" href="${v('/css/academic.css')}"><link rel="stylesheet" href="${v('/css/app.css')}"></head>`).replace('</body>', `<script src="${v('/js/app.js')}"></script><script src="${v('/js/site-extras.js')}" defer></script><script src="${v('/js/academic.js')}" defer></script></body>`);
 const fixHash = s => s.replace(/href="#(\w+)"/g, 'href="/#$1"');
 const layout = (title, body, { noindex = false, desc = '' } = {}) => `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"><title>${title} – ${cfg.site}</title><meta name="description" content="${desc || title}">${noindex ? '<meta name="robots" content="noindex">' : ''}<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>${asyncFonts}${icon}<meta name="theme-color" content="#f5f2ea">${style}<link rel="stylesheet" href="${v('/css/extras.css')}"></head><body><a class="skip" href="#main">Skip to main content</a>${fixHash(headerHtml)}<main id="main"><div class="page">${body.replace('src="/js/auth-pages.js"', `src="${v('/js/auth-pages.js')}"`)}</div></main>${fixHash(footer)}<script src="${v('/js/shell.js')}"></script></body></html>`;
 const errPage = (code, msg) => layout(code + ' ' + msg, `<section><h1>${code}</h1><p>${msg}</p><p><a class="btn" href="/">Back to Skip Smart</a></p></section>`, { noindex: true });
@@ -43,7 +52,9 @@ app.use((_q, res, next) => { res.set('Permissions-Policy', 'geolocation=(), came
 app.use(compression());
 app.use((req, res, next) => { const t = Date.now(); res.on('finish', () => console.log(`${req.method} ${req.path.slice(0, 80)} ${res.statusCode} ${Date.now() - t}ms`)); next(); });
 if (cfg.prod) app.use((req, res, next) => req.secure ? next() : res.redirect(308, cfg.url + req.originalUrl));
-app.use(rateLimit({ windowMs: 15 * 60e3, limit: 600, standardHeaders: true, legacyHeaders: false }));
+// Static files don't count: a whole college can share one IP address, and each new visitor's offline cache fetches all of them.
+const uncounted = new Set([...Object.keys(ver), '/favicon.svg', '/favicon.ico', '/manifest.webmanifest', '/sw.js', '/offline']);
+app.use(rateLimit({ windowMs: 15 * 60e3, limit: 600, standardHeaders: true, legacyHeaders: false, skip: req => req.method === 'GET' && uncounted.has(req.path) }));
 app.use(auth.loadUser);
 
 // CSRF defence: SameSite cookies + same-origin check on every state-changing request.
@@ -177,12 +188,27 @@ for (const [p, t, fn, desc] of [['/login', 'Sign in', authpages.login, 'Sign in 
   app.get(p, (req, res) => req.user ? res.redirect('/#app') : res.set('Cache-Control', 'no-store').type('html').send(html));
 }
 app.get(['/', '/index.html'], (_q, res) => res.set('Cache-Control', 'no-cache').type('html').send(indexHtml));
+/* ---------- Installable app: manifest, offline page, service worker ---------- */
+const manifest = {
+  id: '/', name: 'Skip Smart', short_name: 'Skip Smart', lang: 'en', description: 'Mark your classes, see your attendance and know if you can skip.',
+  start_url: '/#today', scope: '/', display: 'standalone', background_color: '#f5f2ea', theme_color: '#f5f2ea', categories: ['education', 'productivity'],
+  icons: [['icon-192.png', '192x192', 'any'], ['icon-512.png', '512x512', 'any'], ['maskable-512.png', '512x512', 'maskable']].map(([f, sizes, purpose]) => ({ src: v('/icons/' + f), sizes, type: 'image/png', purpose })),
+  shortcuts: [['Mark today’s classes', 'Today', '/#today'], ['Quick calculator', 'Calculator', '/#calculator'], ['Calendar', 'Calendar', '/#calendar']].map(([name, short_name, url]) => ({ name, short_name, url, icons: [{ src: v('/icons/icon-192.png'), sizes: '192x192', type: 'image/png' }] })),
+};
+app.get('/manifest.webmanifest', (_q, res) => res.set('Cache-Control', 'no-cache').type('application/manifest+json').send(JSON.stringify(manifest)));
+const offlineHtml = layout('You’re offline', '<section><h1>You’re offline</h1><p>This page needs a connection. Your attendance still works: changes are saved on this device.</p><p><a class="btn" href="/#today">Open my attendance</a></p></section>', { noindex: true });
+app.get('/offline', (_q, res) => res.set('Cache-Control', 'no-cache').type('html').send(offlineHtml));
+const shell = ['/', '/offline', '/privacy', '/terms', '/cookies', '/disclaimer', '/manifest.webmanifest', '/favicon.svg', ...Object.keys(ver).filter(f => f !== '/js/auth-pages.js').map(v)];
+const swSrc = fs.readFileSync(path.join(PUB, 'sw.js'), 'utf8');
+const swVersion = crypto.createHash('sha1').update([swSrc, indexHtml, offlineHtml, cfg.policyVersion, JSON.stringify(manifest), ...shell].join('\n')).digest('hex').slice(0, 10);
+const sw = swSrc.replace("ss-shell-__VERSION__'", `ss-shell-${swVersion}'`).replace('ASSETS = __ASSETS__', 'ASSETS = ' + JSON.stringify(shell));
+app.get('/sw.js', (_q, res) => res.set('Cache-Control', 'no-cache').type('text/javascript').send(sw));
 app.get('/healthz', (_q, res) => { db.prepare('select 1').get(); res.json({ ok: true }); });
 app.get('/robots.txt', (_q, res) => res.type('text').send(`User-agent: *\nAllow: /\nDisallow: /api/\nSitemap: ${cfg.url}/sitemap.xml\n`));
 app.get('/sitemap.xml', (_q, res) => res.type('xml').send(`<?xml version="1.0" encoding="UTF-8"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">${['/', '/login', '/register', '/privacy', '/terms', '/cookies', '/disclaimer'].map(p => `<url><loc>${cfg.url}${p}</loc></url>`).join('')}</urlset>`));
 app.get('/.well-known/security.txt', (_q, res) => res.type('text').send(`Contact: mailto:${cfg.email}\nExpires: ${new Date(Date.now() + 365 * 864e5).toISOString()}\nPreferred-Languages: en\nCanonical: ${cfg.url}/.well-known/security.txt\n`));
 app.get(['/favicon.svg', '/favicon.ico'], (_q, res) => res.set('Cache-Control', 'public, max-age=604800').type('image/svg+xml').send(FAVICON));
-for (const d of ['css', 'js']) {
+for (const d of ['css', 'js', 'icons']) {
   const opts = { dotfiles: 'ignore', index: false, redirect: false };
   const longCache = express.static(path.join(PUB, d), { ...opts, maxAge: '1y', immutable: true }), shortCache = express.static(path.join(PUB, d), { ...opts, maxAge: '1h' });
   app.use('/' + d, (req, res, next) => (req.query.v && ver[`/${d}${req.path}`] === req.query.v ? longCache : shortCache)(req, res, next));

@@ -25,11 +25,19 @@ const srv = app.listen(0, async () => {
   const t = async (n, f) => { try { await f(); pass++; console.log('ok  ', n); } catch (e) { console.log('FAIL', n, '-', e.message); process.exitCode = 1; } };
   const raw = fs.readFileSync(__dirname + '/../public/index.html', 'utf8');
   await t('home page = original + additions only', async () => { const r = await call('/'); assert.equal(r.s, 200);
-    const back = r.d.replace(/<link rel="icon"[^>]*><link rel="stylesheet" href="\/css\/extras\.css\?v=\w+"><link rel="stylesheet" href="\/css\/academic\.css\?v=\w+"><\/head>/, '</head>').replace(/<script src="\/js\/site-extras\.js\?v=\w+" defer><\/script><script src="\/js\/academic\.js\?v=\w+" defer><\/script><\/body>/, '</body>')
+    const back = r.d.replace(/<link rel="icon"[^>]*><link rel="manifest"[^>]*><link rel="apple-touch-icon"[^>]*><meta name="apple-mobile-web-app-title"[^>]*><link rel="stylesheet" href="\/css\/extras\.css\?v=\w+"><link rel="stylesheet" href="\/css\/academic\.css\?v=\w+"><link rel="stylesheet" href="\/css\/app\.css\?v=\w+"><\/head>/, '</head>').replace(/<nav id="appnav"[^]*?<\/nav>/, '').replace(/<script src="\/js\/app\.js\?v=\w+"><\/script><script src="\/js\/site-extras\.js\?v=\w+" defer><\/script><script src="\/js\/academic\.js\?v=\w+" defer><\/script><\/body>/, '</body>')
       .replace(/(<link href="https:\/\/fonts[^>]*?) media="print" onload="[^"]*"(>)<noscript>\1\2<\/noscript>/, '$1$2').replace(/<\/nav><p>© \d{4}[^]*?<\/p><\/footer>/, '</nav></footer>').replace(/<a href="\/privacy">[^]*?Disclaimer<\/a>/, ''); assert.equal(back, raw); });
   await t('legal pages', async () => { for (const p of ['privacy', 'terms', 'cookies', 'disclaimer']) { const r = await call('/' + p); assert.equal(r.s, 200); assert(r.d.includes('<h1>')); } });
   await t('security headers', async () => { const r = await call('/'); assert(r.h.get('content-security-policy').includes("frame-ancestors 'none'")); assert(!r.h.get('x-powered-by')); assert(r.h.get('x-content-type-options') === 'nosniff'); });
   await t('404 pages', async () => { assert.equal((await call('/nope')).s, 404); assert.equal((await call('/api/nope')).s, 404); });
+  await t('installable: manifest, icons, service worker, offline page', async () => {
+    const m = (await call('/manifest.webmanifest')).d; assert.equal(m.display, 'standalone'); assert(m.icons.some(i => i.purpose === 'maskable') && m.icons.some(i => i.sizes === '192x192'));
+    for (const i of m.icons) { const b = Buffer.from(await (await fetch(base + i.src)).arrayBuffer()); assert.equal(b.toString('latin1', 1, 4), 'PNG'); assert.equal(b.readUInt32BE(16) + 'x' + b.readUInt32BE(20), i.sizes); }
+    const sw = await call('/sw.js'); assert.equal(sw.s, 200); assert.equal(sw.h.get('cache-control'), 'no-cache'); assert(!/__(VERSION|ASSETS)__;|= __ASSETS__|shell-__/.test(sw.d));
+    const list = JSON.parse(/ASSETS = (\[.*?\]);/.exec(sw.d)[1]); assert(list.includes('/') && !list.some(u => u.startsWith('/api/')));
+    for (const u of list) assert.equal((await call(u)).s, 200, u); // one missing file would stop the offline cache from installing
+    assert(!(await call(m.icons[0].src)).h.get('ratelimit-limit') && (await call('/')).h.get('ratelimit-limit')); // static files are not rate limited, pages are
+  });
   await t('static assets + misc', async () => { for (const p of ['/css/extras.css', '/css/academic.css', '/js/site-extras.js', '/js/academic.js', '/js/shell.js', '/js/auth-pages.js', '/login', '/register', '/robots.txt', '/sitemap.xml', '/.well-known/security.txt', '/healthz', '/favicon.ico', '/favicon.svg']) assert.equal((await call(p)).s, 200, p); assert.equal((await call('/js/../server.js')).s, 404); });
   await t('academic upload: status + validation', async () => {
     assert.equal((await call('/api/academic/status')).d.ai, false);

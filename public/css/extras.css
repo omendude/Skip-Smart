@@ -16,3 +16,9 @@ dialog.ss .ok2{color:var(--ok);font-weight:600}
 input[type=password]{width:100%}
 label.ck{display:flex;gap:8px;align-items:flex-start;font-size:.8125rem;margin:0}
 .lede{font-size:1.125rem;color:var(--m);margin:0 0 24px}
+
+/* One shared edge: the header lines up with the page content at every width (main is 1120px wide, 32px inside). */
+:root{--edge:20px}
+@media(min-width:720px){:root{--edge:max(32px,calc((100% - 1120px)/2 + 32px))}}
+header.site{padding-left:var(--edge);padding-right:var(--edge)}
+footer.site nav{flex-wrap:wrap;gap:8px 24px}footer.site nav a{padding:4px 0} /* without wrapping, the links made every page wider than a phone */

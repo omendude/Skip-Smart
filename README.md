@@ -1,6 +1,6 @@
 # Skip Smart – full website (Node.js)
 
-Your `index.html` is served **unchanged**. The server adds only: footer legal links + © line, an account button, a privacy notice, the academic-data uploads, and the backend below.
+Your `index.html` is served **unchanged**. The server adds only: the app layer described below, footer legal links + © line, an account button, a privacy notice, the academic-data uploads, and the backend below.
 
 ## Run locally
 ```
@@ -10,25 +10,43 @@ npm test           # end-to-end checks
 npm run feedback   # read submitted feedback
 ```
 
+## The app
+The calculator is an installable app (PWA) with five tabs. They sit at the bottom of the screen on phones and in the header on wider screens.
+
+| Tab | What is in it |
+|---|---|
+| **Today** | Overall percentage, "can I skip today?", today's classes with Present / Absent, every subject against the minimum line, skip budget, exam mode |
+| **Subjects** | Each subject's standing; open one to edit counts, add extra classes or delete it |
+| **Schedule** | Calendar and Timetable |
+| **Plan** | Planner (what if I skip…) and Calculator |
+| **Settings** | College minimum, academic data uploads, theme, install, rules, reset |
+
+- **Undo**: every change shows a message with an Undo button.
+- **Offline**: `public/sw.js` keeps a copy of the app on the device. Changes made offline are saved there and sync to the account later. `/api/` responses are never cached. `server.js` gives the cache a new name whenever a file changes, so there is no version number to update by hand.
+- **Install**: needs HTTPS (or `localhost`). Chrome and Edge show *Install app*; on iPhone use Safari → Share → *Add to Home Screen*.
+- **Same subject twice in a day**: counted as two classes. The second mark is stored as `subjectId#2`.
+- **Icons**: `node scripts/make-icons.js` redraws `public/icons/`.
+- **Code**: `public/js/app.js` and `public/css/app.css`; the tab bar's HTML is in `server.js`.
+
 ## What it includes
 | Area | Details |
 |---|---|
 | Use without an account | Calculator works as before (data in the browser). |
 | Login / Register pages | `/login` and `/register` (same design); the header account button opens them. |
 | Optional accounts | Register / sign in / sign out, change password, forgot + reset password (email), delete account, download my data. Attendance data syncs across devices. |
-| **Academic data uploads** | **Rules → Your academic data**: upload a timetable, holiday calendar and exam dates (see below). |
+| **Academic data uploads** | **Settings → Your academic data**: upload a timetable, holiday calendar and exam dates (see below). |
 | Feedback form | Your form's `process.php` request is handled by the server and stored in the database. |
 | Legal pages | `/privacy`, `/terms`, `/cookies`, `/disclaimer` (same design), copyright notice, consent recorded at sign-up, privacy notice banner. Written for India's DPDP Act 2023 (also GDPR-aware). |
 | Security | scrypt password hashing, random session tokens (only hashes stored), HttpOnly + SameSite (+ Secure/`__Host-`) cookie, CSRF same-origin check, CSP + HSTS + other headers, rate limiting, account lock-out, input validation, SQL parameters, 512 KB body limit, auto-purge of old data. |
 | Website basics | `/healthz`, `robots.txt`, `sitemap.xml`, `security.txt`, styled 404/500 pages, gzip. |
 
-## Academic data uploads (Rules tab)
+## Academic data uploads (Settings tab)
 Students upload their **timetable**, **holiday calendar** and **exam dates** per semester. Each upload opens a "Check & apply" table they can correct before applying. After that the whole app updates from the data:
 
 - **Timetable tab**: replaced by the uploaded classes (new subjects are created automatically; subjects not in the new timetable can be removed). Holiday and exam days are marked in the week view.
 - **Calendar**: holidays (blue) and exam days (purple) are coloured, days outside the semester are dimmed, each day shows its number of classes, and there is a "Coming up" list.
 - **Class counts**: classes are counted from the timetable, between the semester dates, leaving out holidays and exam days. "Count classes held from timetable" fills each subject's *Held* (and optionally *Attended*).
-- **Dashboard**: a new "Semester at a glance" card (semester progress, classes still scheduled, next holiday, next exam, and for each subject: classes left and how many more it can still skip). The skip budget's total is calculated automatically.
+- **Today**: a "Semester at a glance" card (semester progress, classes still scheduled, next holiday, next exam, and for each subject: classes left and how many more it can still skip). The skip budget's total is calculated automatically.
 - **Exam mode**: uses the next uploaded exam when no date is set, and doesn't count holidays or exam days as class days.
 
 The data is stored in the existing `ae2` data (`S.sems[sem].acad`), so it saves, syncs and exports with everything else.
@@ -59,7 +77,7 @@ Code: `public/js/academic.js` + `public/css/academic.css` (front end, injected l
 4. Use the host's HTTPS and add your domain. Back up `/data` regularly.
 
 ## Before you go live
-- Have the legal pages reviewed by a lawyer; they are templates, not legal advice. The privacy policy now covers uploaded files and the Claude API as a processor (policy version 2026-11-22).
+- Have the legal pages reviewed by a lawyer; they are templates, not legal advice. The privacy policy now covers uploaded files and the Claude API as a processor (policy version 2026-12-14).
 - Fonts load from Google Fonts (disclosed in the policy). For strict EU compliance, self-host them.
 - The CSP allows inline scripts because the existing page uses them.
 - The sample timetable contains real faculty names. Replace it if you publish publicly.

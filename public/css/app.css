@@ -1,0 +1,115 @@
+/* App layer: tab bar, Today, Subjects, Schedule and Plan layouts. Uses the site's design variables.
+   --edge (extras.css) is the one left/right edge the header, titles and cards all line up on. */
+:root{--nav:64px}
+#appnav,.seg,#tabs{display:none}
+
+/* ---------- Tab bar ---------- */
+.in-app #appnav{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));position:fixed;left:0;right:0;bottom:0;height:calc(var(--nav) + env(safe-area-inset-bottom,0px));padding:0 8px env(safe-area-inset-bottom,0px);background:var(--c);border-top:1px solid var(--b)}
+#appnav a{position:relative;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;color:var(--m);font:500 .75rem/1.2 var(--fb);text-decoration:none;-webkit-tap-highlight-color:transparent}
+#appnav a:before{content:"";position:absolute;top:-1px;left:50%;width:32px;height:3px;margin-left:-16px;border-radius:0 0 3px 3px;background:transparent}
+#appnav a[aria-current]{color:var(--p);font-weight:600}#appnav a[aria-current]:before{background:var(--p)}
+#appnav a:focus-visible{outline-offset:-4px;border-radius:var(--r2)}
+.in-app footer.site{padding-bottom:calc(32px + var(--nav))}
+.in-app .cb{bottom:calc(var(--nav) + 12px + env(safe-area-inset-bottom,0px))}
+
+/* ---------- Title row: view name left, semester right, sub-tabs below ---------- */
+.in-app main{padding-top:20px;padding-bottom:24px}
+.page[data-p="app"]:not([hidden]){display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;column-gap:16px;animation:none}
+.page[data-p="app"]>*{grid-column:1/-1;min-width:0}
+.page[data-p="app"]>h1{grid-column:1;margin:0;font-size:1.75rem}
+.page[data-p="app"]>.semrow{grid-column:2;margin:0}.semrow label{position:absolute;left:-9999px}.semrow select{font-weight:600}
+.seg.on{display:grid;grid-auto-flow:column;grid-auto-columns:1fr;margin-top:16px;padding:3px;border:1px solid var(--b);border-radius:var(--r);background:var(--c)}
+.seg a{display:grid;place-items:center;min-width:120px;min-height:40px;padding:0 16px;border-radius:7px;color:var(--m);font-weight:600;font-size:.9375rem;text-decoration:none}
+.seg a:hover{color:var(--t)}.seg a[aria-current]{background:var(--p);color:var(--pt)}
+.in-app main .panel{margin-top:16px}.panel.on{animation:none}
+.in-app .card{margin-bottom:16px}.in-app .g .card{margin:0}
+
+/* ---------- Present / absent rows (Today and Calendar) ---------- */
+.day-h{display:flex;align-items:center;gap:8px;margin-bottom:4px}.day-h h2{flex:1;min-width:0;margin:0;font-size:1.25rem}
+.ib{display:grid;place-items:center;flex:none;width:44px;height:44px;border:1px solid var(--b);border-radius:var(--r2);background:none;color:var(--t);font:600 1.25rem/1 var(--fb);cursor:pointer}.ib:hover{background:var(--bg)}
+.cls{list-style:none;margin:12px 0 0;padding:0}
+.cls li{display:grid;grid-template-columns:48px minmax(0,1fr) auto;gap:12px;align-items:center;margin:0;padding:12px 0;border-top:1px solid var(--b)}
+.cls time{font-weight:600;font-size:.875rem;font-variant-numeric:tabular-nums}.cls b{display:block;line-height:1.3}
+.pa{display:flex;gap:6px}
+.pa button,.all button{min-width:44px;min-height:44px;padding:0 12px;border:1px solid var(--b);border-radius:var(--r2);background:var(--bg);color:var(--t);font:600 .9375rem var(--fb);cursor:pointer}
+.pa button:hover,.all button:hover{border-color:var(--m)}.pa .w{display:none}
+.pa button[data-mk=P][aria-pressed=true]{background:var(--okb);border-color:var(--ok);color:var(--ok)}
+.pa button[data-mk=A][aria-pressed=true]{background:var(--db);border-color:var(--d);color:var(--d)}
+.all{display:grid;grid-template-columns:1fr 1fr;gap:8px;align-items:center;margin-top:12px;padding-top:12px;border-top:1px solid var(--b)}.all .m{grid-column:1/-1}
+.can{margin:8px 0 0;padding:12px 14px;border-radius:var(--r2);background:var(--bg)}
+.can b{display:block}.can.ok b{color:var(--ok)}.can.w b{color:var(--w)}.can.d b{color:var(--d)}
+.lk{padding:0;border:0;background:none;color:var(--p);font:inherit;font-weight:600;text-decoration:underline;text-underline-offset:3px;cursor:pointer;min-height:24px}
+
+/* ---------- Standing ---------- */
+.stand .big{display:block}.stand .say{margin:6px 0 0;font-size:1.125rem;line-height:1.4;font-weight:600}
+.stand .bar{margin:18px 0 12px}
+.facts{display:grid;gap:8px;margin:16px 0 0;padding-top:14px;border-top:1px solid var(--b)}.facts div{display:flex;justify-content:space-between;gap:16px}.facts dt{color:var(--m)}.facts dd{margin:0;font-weight:600;text-align:right}
+.sample p{margin:0 0 12px}.sample{border-color:var(--p)}.sample .a{margin-right:8px}.sample~.ac-nudge{display:none}
+.hist summary{cursor:pointer;font-weight:600;min-height:24px}
+
+/* ---------- Subjects on one shared scale: a single minimum line runs down through every bar ---------- */
+.ml{list-style:none;margin:0;padding:0}
+.ml li{margin:0;padding:0;border-top:1px solid var(--b)}.ml li:first-child{border-top:0}
+.ml .r{display:grid;grid-template-columns:minmax(0,1.3fr) minmax(60px,1fr) 76px;gap:0 12px;align-items:center;color:inherit;text-decoration:none}
+.ml .n{padding:12px 0;font-weight:600;line-height:1.3;overflow-wrap:anywhere}
+.ml .trk{position:relative;align-self:stretch;min-height:48px}
+.ml .trk i{position:absolute;left:0;top:50%;height:10px;margin-top:-5px;border-radius:5px}.ml .trk:before{content:"";position:absolute;left:0;right:0;top:50%;height:10px;margin-top:-5px;border-radius:5px;background:var(--b)}
+.ml .trk:after{content:"";position:absolute;top:-1px;bottom:0;left:var(--min);width:2px;margin-left:-1px;background:var(--t)}
+.ml .v{text-align:right;font-variant-numeric:tabular-nums;line-height:1.3}.ml .v b{display:block}.ml .v span{font-size:.8125rem;color:var(--m)}.ml .v.d span{color:var(--d)}.ml .v.w span{color:var(--w)}.ml .v.ok span{color:var(--ok)}
+.ml a.r:hover .n{color:var(--p)}
+.ml-h{display:flex;justify-content:space-between;align-items:baseline;gap:12px;margin-bottom:4px}.ml-h h2{margin:0;font-size:1.25rem}
+.subs .st-w{display:none}
+.subs details{margin:0}.subs summary{list-style:none;cursor:pointer;border-radius:var(--r2)}.subs summary::-webkit-details-marker{display:none}
+.subs summary .ed{color:var(--p);font-weight:600;font-size:.8125rem}
+.subs details[open]{padding-bottom:16px}.subs details[open] .ed:before{content:"Close"}.subs .ed:before{content:"Edit"}
+.ed-g{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0 12px;padding:4px 16px 16px;border-radius:var(--r2);background:var(--bg)}
+.ed-g>.f{grid-column:1/-1}.ed-g input,.ed-g select{width:100%;background:var(--c)}
+.xtra{display:grid;grid-template-columns:72px 1fr 1fr;gap:8px;align-items:end;margin-top:8px}.xtra label{grid-column:1/-1;margin:0}.xtra .a{padding:10px 8px}
+.add{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0 12px;align-items:end}.add>:first-child{grid-column:1/-1}.add input{width:100%}.add button{grid-column:1/-1;margin-top:12px}.add .err{grid-column:1/-1}
+
+/* ---------- Planner ---------- */
+.plan .r{grid-template-columns:minmax(0,1fr) 76px;padding:12px 0}.plan .n{padding:0}.plan .trk{display:none}.plan .tot{text-align:right}
+.plan .step{justify-self:end;grid-column:2}.step{display:flex;gap:4px;width:max-content;margin-top:6px}.step input{width:52px;padding:8px 4px;text-align:center;-moz-appearance:textfield;appearance:textfield}.step input::-webkit-inner-spin-button{display:none}
+.plan .n{grid-row:1;grid-column:1}.plan .v{grid-row:1;grid-column:2}.plan .now{grid-row:2;grid-column:1}.plan .step,.plan .tot{grid-row:2}
+
+/* ---------- Settings ---------- */
+#collegeCard .row{display:grid;grid-template-columns:1fr 1fr;gap:0 12px}#collegeCard .row>:first-child{grid-column:1/-1}#collegeCard .row input,#collegeCard .row select{width:100%}
+
+/* ---------- Timetable as a day list on phones ---------- */
+.ag h3{margin:20px 0 0;font:600 1rem var(--fb);color:var(--t)}.ag h3:first-child{margin-top:0}.ag h3 span{color:var(--m);font-weight:400}.ag .cls{margin-top:8px}.ag .now{color:var(--p)}
+
+/* ---------- Message with undo ---------- */
+#toast{position:fixed;left:16px;right:16px;bottom:calc(var(--nav) + 12px + env(safe-area-inset-bottom,0px));z-index:70;display:flex;align-items:center;gap:12px;max-width:480px;margin:0 auto;padding:6px 6px 6px 16px;min-height:52px;border-radius:var(--r);background:var(--t);color:var(--bg);font-weight:500;font-size:.9375rem;line-height:1.35;visibility:hidden;opacity:0;transform:translateY(8px);transition:opacity .15s,transform .15s,visibility .15s}
+#toast.on{visibility:visible;opacity:1;transform:none}#toast span{flex:1;padding:6px 10px 6px 0}
+#toast button{min-height:40px;padding:0 14px;border:1px solid currentColor;border-radius:var(--r2);background:none;color:inherit;font:600 .9375rem var(--fb);cursor:pointer}#toast button:focus-visible{outline-color:currentColor}
+.off-n{display:none;margin:0;font-size:.8125rem;font-weight:600;color:var(--w)}.offline .off-n{display:block}
+
+@media(max-width:859px){
+  .in-app .card{padding:16px}.sample .a{padding:10px 14px}
+  #t-tt .tw,#t-tt>.card:first-child{display:none} /* the week grid and its week picker are for wide screens */
+}
+@media(min-width:600px){
+  .pa .w{display:inline}.pa .l{display:none}
+  .all{display:flex}.all .m{margin-right:auto}
+  .ed-g{grid-template-columns:repeat(4,minmax(0,1fr))}.ed-g>.s2c{grid-column:span 2}
+  .add{grid-template-columns:minmax(0,1fr) 110px 110px auto}.add>:first-child,.add button{grid-column:auto}.add button{margin:0}
+  .xtra{grid-template-columns:96px auto auto;justify-content:start}
+}
+@media(min-width:860px){
+  /* The same tab bar moves into the header, so the app has one row of navigation instead of three. */
+  .in-app #snav{display:none}.in-app .brand{margin-right:24px}
+  .in-app #appnav{display:flex;position:static;height:auto;margin-right:auto;padding:0;gap:4px;background:none;border:0;align-self:stretch}
+  #appnav a{flex-direction:row;gap:8px;padding:0 14px;margin:-10px 0;font-size:.9375rem}#appnav svg{width:20px;height:20px}
+  #appnav a:hover{color:var(--t)}#appnav a[aria-current]:hover{color:var(--p)}
+  #appnav a:before{top:auto;bottom:-1px;left:14px;right:14px;width:auto;margin:0;border-radius:3px 3px 0 0}
+  .in-app footer.site{padding-bottom:32px}.in-app .cb,#toast{bottom:24px}
+  .in-app main{padding-top:28px;padding-bottom:48px}
+  .page[data-p="app"]>h1{font-size:2rem}
+  .two{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:16px;align-items:start;margin-bottom:16px}.two .card:last-child{margin-bottom:0}
+  .ag{display:none}.seg.on{justify-self:start}
+  .plan .r{grid-template-columns:minmax(0,1.3fr) 96px minmax(0,2fr) 76px 148px;gap:0 20px;padding:0}.plan .r>*{grid-row:1;grid-column:auto}.plan .n{padding:12px 0}.plan .trk{display:block}.plan .step{margin:6px 0}
+  #collegeCard .row{grid-template-columns:repeat(3,minmax(0,1fr))}#collegeCard .row>:first-child{grid-column:auto}
+  .subs .r{grid-template-columns:minmax(0,1.2fr) minmax(0,2fr) 64px 170px 44px;gap:0 20px}.subs .st-w{display:block}.subs .v>span{display:none}.subs .ed{text-align:right}
+  #t-cal.on{display:grid;grid-template-columns:minmax(0,1.15fr) minmax(0,1fr);grid-template-rows:auto 1fr;gap:16px;align-items:start}#t-cal>.card{margin:0}#t-cal>.card:first-child{grid-row:1/span 2}
+}
+@media(max-width:859px){.plan .ml-h .m{display:none}.subs .r{grid-template-columns:minmax(0,1.9fr) minmax(52px,1fr) 70px 34px;gap:0 10px}.subs .ed{text-align:right}}
