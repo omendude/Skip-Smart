@@ -1,5 +1,5 @@
 /* Skip Smart – app layer: the five tabs, the Today screen, quick marking with undo, and installing.
-   index.html is not changed. Like academic.js this extends the app's own functions (st, all, show, rDash, rSub, rTT, rRules).
+   Like academic.js this extends the app's own functions (st, all, show, rDash, rSub, rTT, rRules).
    Days are stored as before in days[date][subjectId]; a second class of the same subject that day uses the key "subjectId#2". */
 (() => {
 'use strict';
@@ -94,7 +94,7 @@ function dayNote(k) {
   if (i.kind === 'hol') return `<div class="alert ac-a-hol">Holiday: ${esc(i.hol.name)}. No classes.</div>`;
   if (i.kind === 'exam') return `<div class="alert ac-a-ex">Exam day: ${ex}. Regular classes are off.</div>`;
   if (i.kind === 'off') return '<p class="m">Outside your semester dates.</p>';
-  return (ex ? `<div class="alert ac-a-ex">${ex}</div>` : '') + (slotsOn(k).length ? '' : `<p class="m">${(cur().slots || []).length ? 'No classes on this day.' : 'Add your timetable and each day’s classes will appear here. <a href="#timetable">Open timetable</a>'}</p>`);
+  return (ex ? `<div class="alert ac-a-ex">${ex}</div>` : '') + (slotsOn(k).length ? '' : `<p class="m">${(cur().slots || []).length ? 'No classes on this day.' : '<a href="#timetable">Add your timetable</a> to mark each day’s classes here. Without one, update your counts in <a href="#subjects">Subjects</a>.'}</p>`);
 }
 window.ssDayBody = k => dayNote(k) + verdict(k) + classList(k);
 
@@ -131,16 +131,25 @@ function subjectsCard() {
   return `<div class="card"><div class="ml-h"><h2>By subject</h2><span class="m">Line marks ${T()}%</span></div><ul class="ml" ${line()}>${list.sort(bySubjectUrgency).map(m => `<li><a class="r" href="#subjects" data-sub="${m.s.id}"><span class="n">${esc(m.s.name)}</span>${track(m)}<span class="v ${m.tone}"><b>${pct(m)}</b><span>${short(m)}</span></span></a></li>`).join('')}</ul></div>`;
 }
 
-/* First visit: the app opens with example data, so say so and offer a clean start */
+/* Earlier versions opened with example data, which is still saved on the devices that saw it. If it is exactly as it came,
+   it is cleared on opening. If anything was marked or edited it could be someone's real attendance, so it stays and Today offers to clear it. */
+const EXAMPLE = 'Web and UX Design|Python|Mathematics|English|Structured Innovation with Design Thinking|Linux and Shell Programming|Digital Logic|Programming with C|Universal Human Values|Elements of Linear Algebra';
 const isSample = () => { const c = S.sems['Sem 1']; return !S.own && S.sem === 'Sem 1' && c && c.subs.length > 3 && [[28, 34], [20, 30], [25, 29], [14, 18]].every(([a, h], i) => +c.subs[i].att === a && +c.subs[i].held === h); };
+const untouched = () => { const c = S.sems['Sem 1']; return isSample() && c.subs.map(s => s.name).join('|') === EXAMPLE && c.subs.slice(4).every(s => !+s.held && !+s.att) && (c.slots || []).length === 24 && !Object.keys(c.days).length && !S.hist.length; };
+function clearExample() {
+  Object.assign(S.sems['Sem 1'], { subs: [], slots: [], tt: {}, days: {} }); S.plan = {}; S.hist = []; S.own = 1;
+  for (const k in S.sems) if (!S.sems[k].subs.length && S.sems[k].total === 120) S.sems[k].total = 0;
+  if (S.college === 'My College') S.college = '';
+  if (S.c && S.c.h === 30 && S.c.a === 24) { S.c = { h: 0, a: 0 }; $('ch').value = $('ca').value = ''; }
+}
 const sampleCard = () => isSample() ? '<div class="card sample"><p><b>This is example data.</b> Look around, then clear it and add your own.</p><button type="button" class="a" data-do="fresh">Start with my subjects</button><button type="button" class="a s2" data-do="keep">Keep it</button></div>' : '';
 
 rDash = function () {
   const { h, a } = tot(), c = cur(), t = T(), ab = Math.floor(c.total * (1 - t / 100) + 1e-9), used = h - a, left = ab - used;
-  $('t-dash').innerHTML = `${sampleCard()}<div class="two"><div>${standing()}${dayCard()}</div><div>${subjectsCard()}</div></div>
-<div class="g"><div class="card"><h3>Skip budget for ${esc(S.sem)}</h3><label>Total classes planned this semester</label><input type="number" min="1" value="${c.total}" onchange="cur().total=+this.value||1;all()"><p>Allowed absences: <b>${ab}</b><br>Used: <b>${used}</b><br>Left: <b style="color:var(--${left < 0 ? 'd' : 'ok'})">${left}</b></p></div>
+  $('t-dash').innerHTML = `${sampleCard()}<div class="two"><div>${standing()}${c.subs.length ? dayCard() : ''}</div><div>${c.subs.length ? subjectsCard() : dayCard()}</div></div>
+${!c.subs.length ? '<div class="g" style="display:none"></div>' : `<div class="g"><div class="card"><h3>Skip budget for ${esc(S.sem)}</h3><label>Total classes planned this semester</label><input type="number" min="1" value="${c.total || ''}" onchange="cur().total=Math.max(0,Math.floor(+this.value)||0);all()">${c.total ? `<p>Allowed absences: <b>${ab}</b><br>Used: <b>${used}</b><br>Left: <b style="color:var(--${left < 0 ? 'd' : 'ok'})">${left}</b></p>` : '<p class="m">Enter the total to see how many classes you can miss.</p>'}</div>
 <div class="card"><h3>Exam or deadline</h3><label>Date</label><input type="date" value="${S.exam}" oninput="S.exam=this.value;save();document.getElementById('examRes').innerHTML=exam()"><div id="examRes" style="margin-top:12px">${exam()}</div></div></div>
-<details class="card hist"><summary>Recent changes</summary>${S.hist.length ? `<ul class="m">${S.hist.slice(0, 10).map(x => `<li>${esc(x.t)}: ${esc(x.m)}</li>`).join('')}</ul>` : '<p class="m">Nothing yet.</p>'}</details>`;
+<details class="card hist"><summary>Recent changes</summary>${S.hist.length ? `<ul class="m">${S.hist.slice(0, 10).map(x => `<li>${esc(x.t)}: ${esc(x.m)}</li>`).join('')}</ul>` : '<p class="m">Nothing yet.</p>'}</details>`}`;
 };
 
 /* ---------- Subjects (replaces the editable table): read first, edit when asked ---------- */
@@ -201,7 +210,7 @@ pp = function () {
 const _rTT = rTT;
 rTT = function () {
   _rTT(); const L = cur().slots || [], now = D[new Date().getDay()];
-  const days = WD.filter(d => L.some(x => x.d === d)), first = $('t-tt').querySelector('.card');
+  const days = WD.filter(d => L.some(x => x.d === d)), first = $('t-tt').querySelector('.card'); $('t-tt').classList.toggle('none', !days.length);
   first.insertAdjacentHTML('afterend', `<div class="card ag">${days.length ? days.map(d => `<h3 class="${d === now ? 'now' : ''}">${FD[d]}${d === now ? ' <span>(today)</span>' : ''}</h3><ul class="cls">${L.filter(x => x.d === d).sort((x, y) => tm(x.s) - tm(y.s)).map(x => `<li><time>${x.s}</time><div><b>${esc(x.name)}</b><span class="m">to ${x.e}${x.room ? ', ' + esc(x.room) : ''}${x.fac ? ', ' + esc(x.fac) : ''}</span></div><button type="button" class="lk" onclick="tE('${x.id}')" aria-label="Edit ${esc(x.name)}, ${FD[d]} ${x.s}">Edit</button></li>`).join('')}</ul>`).join('') : '<p class="m">No classes yet. Add one below, or <a href="#settings">upload your timetable</a>.</p>'}</div>`);
 };
 
@@ -274,7 +283,7 @@ document.addEventListener('click', e => {
   else if (d.del) del(d.del);
   else if (d.sub) { openSub = d.sub; rSub(); }
   else if (d.do === 'keep') { S.own = 1; all(); }
-  else if (d.do === 'fresh') { act(() => { Object.assign(cur(), { subs: [], slots: [], tt: {}, days: {} }); S.plan = {}; S.hist = []; S.own = 1; }, 'Example data cleared'); show('sub'); $('as-n').focus(); }
+  else if (d.do === 'fresh') { act(clearExample, 'Example data cleared'); show('sub'); $('as-n').focus(); }
   else if (d.do === 'install' && askInstall) { const p = askInstall; askInstall = null; p.prompt(); p.userChoice.finally(paintInstall); }
 });
 document.addEventListener('submit', e => {
@@ -295,5 +304,6 @@ let lastDay = today();
 document.addEventListener('visibilitychange', () => { if (document.hidden || lastDay === today()) return; if (dayK === lastDay) dayK = today(); lastDay = today(); all(); });
 if ('serviceWorker' in navigator) addEventListener('load', () => navigator.serviceWorker.register('/sw.js').catch(() => {}));
 
+if (untouched()) clearExample();
 cal.sel = today(); paintTheme(); all(); follow();
 })();

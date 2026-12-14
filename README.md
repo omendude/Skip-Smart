@@ -21,6 +21,7 @@ The calculator is an installable app (PWA) with five tabs. They sit at the botto
 | **Plan** | Planner (what if I skip…) and Calculator |
 | **Settings** | College minimum, academic data uploads, theme, install, rules, reset |
 
+- **Starts empty**: no subjects, timetable or counts are filled in. Devices that still hold the example data from earlier versions have it cleared on opening, unless something in it was marked or edited.
 - **Undo**: every change shows a message with an Undo button.
 - **Offline**: the service worker (`lib/sw.template.js`, sent as `/sw.js`) keeps a copy of the app on the device. Changes made offline are saved there and sync to the account later. `/api/` responses are never cached. `server.js` gives the cache a new name whenever a file changes, so there is no version number to update by hand.
 - **Install**: needs HTTPS (or `localhost`). Chrome and Edge show *Install app*; on iPhone use Safari → Share → *Add to Home Screen*.
@@ -85,8 +86,7 @@ Every push to `main` deploys to https://skip-smart.vercel.app. Vercel has no dis
 4. Use the host's HTTPS and add your domain. Back up `/data` regularly.
 
 ## Before you go live
-- Have the legal pages reviewed by a lawyer; they are templates, not legal advice. The privacy policy now covers uploaded files and the Claude API as a processor (policy version 2026-12-14).
+- Have the legal pages reviewed by a lawyer; they are templates, not legal advice. The privacy policy now covers uploaded files and the Claude API as a processor (policy version 2026-12-15).
 - Fonts load from Google Fonts (disclosed in the policy). For strict EU compliance, self-host them.
 - The CSP allows inline scripts because the existing page uses them.
-- The sample timetable contains real faculty names. Replace it if you publish publicly.
 - Email verification is not implemented; password reset needs working SMTP.

@@ -27,6 +27,10 @@ const srv = app.listen(0, async () => {
   await t('home page = original + additions only', async () => { const r = await call('/'); assert.equal(r.s, 200);
     const back = r.d.replace(/<link rel="icon"[^>]*><link rel="manifest"[^>]*><link rel="apple-touch-icon"[^>]*><meta name="apple-mobile-web-app-title"[^>]*><link rel="stylesheet" href="\/css\/extras\.css\?v=\w+"><link rel="stylesheet" href="\/css\/academic\.css\?v=\w+"><link rel="stylesheet" href="\/css\/app\.css\?v=\w+"><\/head>/, '</head>').replace(/<nav id="appnav"[^]*?<\/nav>/, '').replace(/<script src="\/js\/app\.js\?v=\w+"><\/script><script src="\/js\/site-extras\.js\?v=\w+" defer><\/script><script src="\/js\/academic\.js\?v=\w+" defer><\/script><\/body>/, '</body>')
       .replace(/(<link href="https:\/\/fonts[^>]*?) media="print" onload="[^"]*"(>)<noscript>\1\2<\/noscript>/, '$1$2').replace(/<\/nav><p>© \d{4}[^]*?<\/p><\/footer>/, '</nav></footer>').replace(/<a href="\/privacy">[^]*?Disclaimer<\/a>/, ''); assert.equal(back, raw); });
+  await t('no project pages and no pre-filled data', async () => {
+    const h = (await call('/')).d; for (const x of ['data-p="ux"', 'data-p="about"', '#ux', '#about', 'Modules &amp; Doc', 'SEED', 'My College', 'ENR-122']) assert(!h.includes(x), x);
+    assert(/<nav aria-label="Legal"><a href="\/privacy">/.test(h)); // the footer keeps its legal links
+  });
   await t('legal pages', async () => { for (const p of ['privacy', 'terms', 'cookies', 'disclaimer']) { const r = await call('/' + p); assert.equal(r.s, 200); assert(r.d.includes('<h1>')); } });
   await t('security headers', async () => { const r = await call('/'); assert(r.h.get('content-security-policy').includes("frame-ancestors 'none'")); assert(!r.h.get('x-powered-by')); assert(r.h.get('x-content-type-options') === 'nosniff'); });
   await t('404 pages', async () => { assert.equal((await call('/nope')).s, 404); assert.equal((await call('/api/nope')).s, 404); });
