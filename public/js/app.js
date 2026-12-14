@@ -71,6 +71,48 @@ function markAll(k, v) {
   act(() => { list.forEach(x => setMark(k, x.id, v)); log(`${k}: ${cls(list.length)} marked ${word[v]}`); }, () => { const t = tot(); return `${cls(list.length)} marked ${word[v]}. Overall ${f1(pc(t.a, t.h))}`; });
 }
 
+/* ---------- Automatic marking: classes left unmarked count as present once the day is over ----------
+   A web app can't run while it is closed, so this catches up when it is opened. Each day is handled once (S.auto.done is the
+   last one), so a mark that is cleared or undone afterwards stays that way. */
+const ASK_AFTER = 14; // days away before it asks first: an app nobody opened must not fill in weeks of attendance by itself
+const minutes = s => tm(s || '19:00');
+function autoCfg() {
+  const a = S.auto || (S.auto = { on: 1, at: '19:00' }), t = today();
+  // Start from now on first use, when switched off, in another semester or without a timetable: never fill in the past
+  if (!a.done || a.done > t || !a.on || a.sem !== S.sem || !(cur().slots || []).length) { a.sem = S.sem; a.done = dayOver(t, a) ? t : shift(t, -1); }
+  return a;
+}
+function dayOver(k, a) {
+  if (k !== today()) return k < today();
+  const n = new Date(); return n.getHours() * 60 + n.getMinutes() >= Math.max(minutes(a.at), ...slotsOn(k).map(x => tm(x.to)));
+}
+function autoDue() {
+  const a = autoCfg(), days = []; if (a.on) for (let k = shift(a.done, 1); dayOver(k, a) && days.length < 400; k = shift(k, 1)) days.push(k);
+  const open = days.filter(k => unmarked(k).length);
+  return { days, open, n: open.reduce((n, k) => n + unmarked(k).length, 0), ask: days.length > ASK_AFTER && open.length > 0 };
+}
+function autoMark(sure) {
+  const d = autoDue(); if (!d.days.length) return; if (d.ask && !sure) return; // gapCard() asks
+  S.auto.done = d.days[d.days.length - 1]; if (!d.n) return save(); // set before act(), so Undo does not bring the marks back later
+  const from = d.open.length > 1 ? ` since ${dayName(d.open[0], { weekday: 'short', day: 'numeric', month: 'short' })}` : '';
+  act(() => {
+    const seen = S.auto.days || {}; d.open.forEach(k => { unmarked(k).forEach(x => setMark(k, x.id, 'P')); seen[k] = 1; });
+    S.auto.days = Object.fromEntries(Object.entries(seen).sort().slice(-60)); log(`${cls(d.n)}${from} marked present automatically`);
+  }, () => { const t = tot(); return `${cls(d.n)}${from} marked present. Overall ${f1(pc(t.a, t.h))}`; });
+}
+/* Wait while something is being typed or a dialog is open: redrawing would lose it */
+const autoTick = () => { const f = document.activeElement; if (!document.hidden && !(f && /^(INPUT|SELECT|TEXTAREA)$/.test(f.tagName) && f.type !== 'checkbox') && !document.querySelector('dialog[open]')) autoMark(); };
+const clock = s => { const m = minutes(s), h = Math.floor(m / 60); return `${h % 12 || 12}${m % 60 ? ':' + String(m % 60).padStart(2, '0') : ''} ${h < 12 ? 'am' : 'pm'}`; };
+function gapCard() {
+  const d = autoDue(); if (!d.ask) return '';
+  return `<div class="card gap"><p><b>${cls(d.n)} since ${dayName(d.open[0], { day: 'numeric', month: 'long' })} not marked.</b> It’s been a while, so check before they count. You can change any day in Calendar.</p><button type="button" class="a" data-do="gapyes">Mark them present</button><button type="button" class="a s2" data-do="gapno">Leave them blank</button></div>`;
+}
+function autoNote(k) {
+  const a = autoCfg(), left = unmarked(k).length, off = `<button type="button" class="lk" data-closed="${k}" data-fk="off${k}">${k === today() ? 'No classes today' : 'No classes this day'}</button>`;
+  const say = (a.days || {})[k] ? 'Marked present automatically. Change any you missed.' : a.on && left && k === today() && k > a.done ? `Only mark the ones you miss. The rest count as present from <a href="#settings">${clock(a.at)}</a>.` : '';
+  return `<p class="m auto-n">${say} ${off}</p>`;
+}
+
 /* "Can I skip today?" – what happens to the overall percentage if every unmarked class that day is missed */
 function verdict(k) {
   const n = unmarked(k).length; if (!n || k < today()) return '';
@@ -87,10 +129,11 @@ function classList(k) {
   return `<ul class="cls">${rows.map(x => {
     const v = marks[x.id], name = esc(x.s.name), b = (m, l, w) => `<button type="button" data-mk="${m}" data-k="${k}" data-id="${x.id}" data-fk="${k}${x.id}${m}" aria-pressed="${v === m}" aria-label="${name}${x.from ? ' ' + x.from : ''}: ${w}"><span class="l">${l}</span><span class="w">${w}</span></button>`;
     return `<li><time>${x.from}</time><div><b>${name}</b><span class="m">${[spareText(x.s), esc(x.room || '')].filter(Boolean).join(', ')}</span></div>${future && !v ? '' : `<div class="pa" role="group" aria-label="${name}">${b('P', 'P', 'Present')}${b('A', 'A', 'Absent')}</div>`}</li>`;
-  }).join('')}</ul>${future ? '<p class="m" style="margin:8px 0 0">You can mark these on the day.</p>' : left > 1 ? `<div class="all"><span class="m">${left === rows.length ? 'Mark the whole day' : `${left} not marked yet`}</span><button type="button" data-all="P" data-k="${k}" data-fk="allP${k}">All present</button><button type="button" data-all="A" data-k="${k}" data-fk="allA${k}">All absent</button></div>` : ''}`;
+  }).join('')}</ul>${future ? '<p class="m" style="margin:8px 0 0">You can mark these on the day.</p>' : left > 1 ? `<div class="all"><span class="m">${left === rows.length ? 'Mark the whole day' : `${left} not marked yet`}</span><button type="button" data-all="P" data-k="${k}" data-fk="allP${k}">All present</button><button type="button" data-all="A" data-k="${k}" data-fk="allA${k}">All absent</button></div>` : ''}${info(k).kind === 'class' ? autoNote(k) : ''}`;
 }
 function dayNote(k) {
   const i = info(k), ex = (i.ex || []).map(e => esc(e.name + (e.subject ? ` (${e.subject})` : ''))).join(', ');
+  if (i.kind === 'hol' && i.hol.quick) return `<div class="alert ac-a-hol">No classes this day. <button type="button" class="lk" data-reopen="${k}" data-fk="off${k}">There were classes</button></div>`;
   if (i.kind === 'hol') return `<div class="alert ac-a-hol">Holiday: ${esc(i.hol.name)}. No classes.</div>`;
   if (i.kind === 'exam') return `<div class="alert ac-a-ex">Exam day: ${ex}. Regular classes are off.</div>`;
   if (i.kind === 'off') return '<p class="m">Outside your semester dates.</p>';
@@ -101,7 +144,7 @@ window.ssDayBody = k => dayNote(k) + verdict(k) + classList(k);
 /* ---------- Today (replaces the old dashboard) ---------- */
 let dayK = today();
 /* The latest of the past 7 days that still has unmarked classes, once marking has started */
-function missedDay() { const first = Object.keys(cur().days).sort()[0]; if (first) for (let i = 1; i < 8; i++) { const k = shift(today(), -i); if (k < first) break; if (info(k).kind === 'class' && unmarked(k).length) return k; } return null; }
+function missedDay() { const first = Object.keys(cur().days).sort()[0]; if (first) for (let i = 1; i < 8; i++) { const k = shift(today(), -i); if (k < first) break; if (info(k).kind === 'class' && !((S.auto || {}).days || {})[k] && unmarked(k).length) return k; } return null; }
 function dayCard() {
   const k = dayK, d = Math.round((new Date(k + 'T00:00') - new Date(today() + 'T00:00')) / 864e5), near = { '-1': 'Yesterday', 0: 'Today', 1: 'Tomorrow' }[d], miss = d === 0 && missedDay();
   return `<div class="card"><div class="day-h"><h2>${near ? `${near}, ${dayName(k, { weekday: 'short', day: 'numeric', month: 'short' })}` : dayName(k, { weekday: 'long', day: 'numeric', month: 'short' })}</h2>${d ? '<button type="button" class="lk" data-day="0" data-fk="day0">Today</button>' : ''}<button type="button" class="ib" data-day="-1" data-fk="day-" aria-label="Previous day">‹</button><button type="button" class="ib" data-day="1" data-fk="day+" aria-label="Next day">›</button></div>${window.ssDayBody(k)}${miss ? `<p class="m" style="margin:12px 0 0">${cls(unmarked(miss).length)} on ${dayName(miss, { weekday: 'long' })} not marked. <button type="button" class="lk" data-go-day="${miss}">Mark them</button></p>` : ''}</div>`;
@@ -148,7 +191,7 @@ const sampleCard = () => isSample() ? '<div class="card sample"><p><b>This is ex
 
 rDash = function () {
   const { h, a } = tot(), c = cur(), t = T(), ab = Math.floor(c.total * (1 - t / 100) + 1e-9), used = h - a, left = ab - used;
-  $('t-dash').innerHTML = `${sampleCard()}<div class="two"><div>${standing()}${c.subs.length ? dayCard() : ''}</div><div>${c.subs.length ? subjectsCard() : dayCard()}</div></div>
+  $('t-dash').innerHTML = `${sampleCard()}${gapCard()}<div class="two"><div>${standing()}${c.subs.length ? dayCard() : ''}</div><div>${c.subs.length ? subjectsCard() : dayCard()}</div></div>
 ${!c.subs.length ? '<div class="g" style="display:none"></div>' : `<div class="g"><div class="card"><h3>Skip budget for ${esc(S.sem)}</h3><label>Total classes planned this semester</label><input type="number" min="1" value="${c.total || ''}" onchange="cur().total=Math.max(0,Math.floor(+this.value)||0);all()">${c.total ? `<p>Allowed absences: <b>${ab}</b><br>Used: <b>${used}</b><br>Left: <b style="color:var(--${left < 0 ? 'd' : 'ok'})">${left}</b></p>` : '<p class="m">Enter the total to see how many classes you can miss.</p>'}</div>
 <div class="card"><h3>Exam or deadline</h3><label>Date</label><input type="date" value="${S.exam}" oninput="S.exam=this.value;save();document.getElementById('examRes').innerHTML=exam()"><div id="examRes" style="margin-top:12px">${exam()}</div></div></div>
 <details class="card hist"><summary>Recent changes</summary>${S.hist.length ? `<ul class="m">${S.hist.slice(0, 10).map(x => `<li>${esc(x.t)}: ${esc(x.m)}</li>`).join('')}</ul>` : '<p class="m">Nothing yet.</p>'}</details>`}`;
@@ -224,7 +267,8 @@ const installText = () => standalone() ? '<p class="m">Installed. It opens from 
 const _rRules = rRules;
 rRules = function () {
   _rRules(); const c = $('t-rules').querySelectorAll('.card'), th = document.documentElement.dataset.theme || ''; c[0].id = 'collegeCard';
-  c[0].insertAdjacentHTML('afterend', `<div class="g"><div class="card"><h3>Install Skip Smart</h3><div id="inst">${installText()}</div></div><div class="card"><h3>Appearance</h3><label for="thm">Theme</label><select id="thm">${[['', 'Match my device'], ['light', 'Light'], ['dark', 'Dark']].map(o => `<option value="${o[0]}" ${o[0] === th ? 'selected' : ''}>${o[1]}</option>`).join('')}</select><p class="m" style="margin:12px 0 0"><a href="#feedback">Send feedback</a></p></div></div>`);
+  const au = autoCfg();
+  c[0].insertAdjacentHTML('afterend', `<div class="card" id="autoCard"><h3>Automatic marking</h3><label class="ac-ck"><input type="checkbox" id="auOn" data-fk="auOn" ${au.on ? 'checked' : ''}> Count classes I don’t mark as present</label><div ${au.on ? '' : 'hidden'}><label for="auAt">From</label><input type="time" id="auAt" value="${esc(au.at)}" style="width:auto"></div><p class="m" style="margin:12px 0 0">You only mark the classes you miss. Holidays, exam days and days you set to “No classes” are skipped. If the app is closed at that time, it catches up when you next open it.</p></div><div class="g"><div class="card"><h3>Install Skip Smart</h3><div id="inst">${installText()}</div></div><div class="card"><h3>Appearance</h3><label for="thm">Theme</label><select id="thm">${[['', 'Match my device'], ['light', 'Light'], ['dark', 'Dark']].map(o => `<option value="${o[0]}" ${o[0] === th ? 'selected' : ''}>${o[1]}</option>`).join('')}</select><p class="m" style="margin:12px 0 0"><a href="#feedback">Send feedback</a></p></div></div>`);
 };
 const hero = document.querySelector('.hero .cta');
 function paintInstall() {
@@ -275,9 +319,13 @@ addEventListener('hashchange', follow);
 
 /* ---------- Taps ---------- */
 document.addEventListener('click', e => {
-  const b = e.target.closest('[data-mk],[data-all],[data-day],[data-go-day],[data-x],[data-plan],[data-del],[data-do],a[data-sub]'); if (!b) return; const d = b.dataset;
+  const b = e.target.closest('[data-mk],[data-all],[data-closed],[data-reopen],[data-day],[data-go-day],[data-x],[data-plan],[data-del],[data-do],a[data-sub]'); if (!b) return; const d = b.dataset;
   if (d.mk) mark(d.k, d.id, d.mk);
   else if (d.all) markAll(d.k, d.all);
+  else if (d.closed) act(() => { const c = cur(), a = c.acad = c.acad || {}; delete c.days[d.closed]; (a.holidays = a.holidays || []).push({ name: 'No classes', start: d.closed, end: '', quick: 1 }); log(`${d.closed}: no classes`); }, 'Set to no classes');
+  else if (d.reopen) act(() => { const a = cur().acad; a.holidays = a.holidays.filter(h => !(h.quick && h.start === d.reopen)); log(`${d.reopen}: classes held`); }, 'Classes are back');
+  else if (d.do === 'gapyes') autoMark(true);
+  else if (d.do === 'gapno') { const x = autoDue().days; S.auto.done = x[x.length - 1]; all(); toast('Left blank. Mark them any time in Calendar.'); }
   else if (d.day !== undefined) { dayK = d.day === '0' ? today() : shift(dayK, +d.day); window.ssKeep(rDash); }
   else if (d.goDay) { dayK = d.goDay; rDash(); }
   else if (d.x !== undefined) xtra(d.id, +d.x);
@@ -295,6 +343,7 @@ document.addEventListener('submit', e => {
   if (err) { $('as-e').textContent = err; return; }
   act(() => { cur().subs.push({ id: uid(), name, held, att, pr: 2 }); S.own = 1; }, `${name} added`); $('as-n').focus();
 });
+document.addEventListener('change', e => { const i = e.target.id; if (i !== 'auOn' && i !== 'auAt') return; autoCfg(); if (i === 'auOn') S.auto.on = e.target.checked ? 1 : 0; else S.auto.at = e.target.value || '19:00'; all(); });
 document.addEventListener('change', e => { if (e.target.id !== 'thm') return; const v = e.target.value; try { if (v) localStorage.setItem('ss-theme', v); else localStorage.removeItem('ss-theme'); } catch (x) {} if (v) root_.dataset.theme = v; else delete root_.dataset.theme; });
 $('t-plan').addEventListener('input', e => { const id = e.target.dataset.planN; if (id) { S.plan[id] = Math.max(0, Math.floor(+e.target.value) || 0); save(); pp(); } });
 $('t-sub').addEventListener('toggle', e => { const id = e.target.dataset && e.target.dataset.sub; if (!id) return; if (e.target.open) openSub = id; else if (openSub === id) openSub = null; }, true);
@@ -304,6 +353,8 @@ const net = () => document.body.classList.toggle('offline', !navigator.onLine); 
 addEventListener('offline', net); addEventListener('online', net);
 let lastDay = today();
 document.addEventListener('visibilitychange', () => { if (document.hidden || lastDay === today()) return; if (dayK === lastDay) dayK = today(); lastDay = today(); all(); });
+document.addEventListener('visibilitychange', autoTick); setInterval(autoTick, 60e3);
+addEventListener('DOMContentLoaded', () => autoMark()); // after academic.js, which knows the holidays and exam days
 if ('serviceWorker' in navigator) addEventListener('load', () => navigator.serviceWorker.register('/sw.js').catch(() => {}));
 
 cal.sel = today(); paintTheme();

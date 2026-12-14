@@ -22,6 +22,7 @@ The calculator is an installable app (PWA) with five tabs. They sit at the botto
 | **Settings** | College minimum, academic data uploads, theme, install, rules, reset |
 
 - **Starts empty**: no subjects, timetable or counts are filled in. Devices that still hold the example data from earlier versions have it cleared on opening (with Undo), unless attendance was marked on it or its counts were changed.
+- **Automatic marking**: classes left unmarked count as present from 7 pm (Settings → Automatic marking changes the time or switches it off). A web app can't run while it is closed, so it catches up when it is next opened. Holidays, exam days, days outside the semester and days set to "No classes" are skipped. After more than 14 days away it asks first. It never fills in days from before it was switched on, and a mark cleared afterwards stays cleared.
 - **Undo**: every change shows a message with an Undo button.
 - **Offline**: the service worker (`lib/sw.template.js`, sent as `/sw.js`) keeps a copy of the app on the device. Changes made offline are saved there and sync to the account later. `/api/` responses are never cached. `server.js` gives the cache a new name whenever a file changes, so there is no version number to update by hand.
 - **Install**: needs HTTPS (or `localhost`). Chrome and Edge show *Install app*; on iPhone use Safari → Share → *Add to Home Screen*.

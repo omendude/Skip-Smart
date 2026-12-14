@@ -31,7 +31,7 @@ function A() {
   if (a.start === undefined) a.start = ''; if (a.end === undefined) a.end = ''; if (a.examBlocks === undefined) a.examBlocks = true;
   return a;
 }
-const hasAny = () => { const a = A(); return !!(a.start || a.end || a.holidays.length || a.exams.length || a.src.timetable); };
+const hasAny = () => { const a = A(); return !!(a.start || a.end || a.holidays.some(h => !h.quick) || a.exams.length || a.src.timetable); };
 const inR = (k, a, b) => a && k >= a && k <= (b || a);
 const holOn = k => A().holidays.find(h => inR(k, h.start, h.end));
 const exOn = k => A().exams.filter(e => inR(k, e.start, e.end));
