@@ -131,11 +131,13 @@ function subjectsCard() {
   return `<div class="card"><div class="ml-h"><h2>By subject</h2><span class="m">Line marks ${T()}%</span></div><ul class="ml" ${line()}>${list.sort(bySubjectUrgency).map(m => `<li><a class="r" href="#subjects" data-sub="${m.s.id}"><span class="n">${esc(m.s.name)}</span>${track(m)}<span class="v ${m.tone}"><b>${pct(m)}</b><span>${short(m)}</span></span></a></li>`).join('')}</ul></div>`;
 }
 
-/* Earlier versions opened with example data, which is still saved on the devices that saw it. If it is exactly as it came,
-   it is cleared on opening. If anything was marked or edited it could be someone's real attendance, so it stays and Today offers to clear it. */
+/* Earlier versions opened with example data, which is still saved on the devices that saw it. It is cleared on opening when no
+   attendance was recorded on it: same subjects, same counts, no marks. With marks or changed counts it could be someone's real
+   attendance, so it stays and Today offers to clear it. Runs once (S.clean), so using Undo keeps it. */
 const EXAMPLE = 'Web and UX Design|Python|Mathematics|English|Structured Innovation with Design Thinking|Linux and Shell Programming|Digital Logic|Programming with C|Universal Human Values|Elements of Linear Algebra';
-const isSample = () => { const c = S.sems['Sem 1']; return !S.own && S.sem === 'Sem 1' && c && c.subs.length > 3 && [[28, 34], [20, 30], [25, 29], [14, 18]].every(([a, h], i) => +c.subs[i].att === a && +c.subs[i].held === h); };
-const untouched = () => { const c = S.sems['Sem 1']; return isSample() && c.subs.map(s => s.name).join('|') === EXAMPLE && c.subs.slice(4).every(s => !+s.held && !+s.att) && (c.slots || []).length === 24 && !Object.keys(c.days).length && !S.hist.length; };
+const exampleCounts = c => !!c && c.subs.length > 3 && [[28, 34], [20, 30], [25, 29], [14, 18]].every(([a, h], i) => +c.subs[i].att === a && +c.subs[i].held === h);
+const isSample = () => !S.own && S.sem === 'Sem 1' && exampleCounts(S.sems['Sem 1']);
+const unusedExample = () => { const c = S.sems['Sem 1']; return !S.clean && exampleCounts(c) && c.subs.map(s => s.name).join('|') === EXAMPLE && c.subs.slice(4).every(s => !+s.held && !+s.att) && !Object.values(c.days).some(d => Object.keys(d).length); };
 function clearExample() {
   Object.assign(S.sems['Sem 1'], { subs: [], slots: [], tt: {}, days: {} }); S.plan = {}; S.hist = []; S.own = 1;
   for (const k in S.sems) if (!S.sems[k].subs.length && S.sems[k].total === 120) S.sems[k].total = 0;
@@ -304,6 +306,7 @@ let lastDay = today();
 document.addEventListener('visibilitychange', () => { if (document.hidden || lastDay === today()) return; if (dayK === lastDay) dayK = today(); lastDay = today(); all(); });
 if ('serviceWorker' in navigator) addEventListener('load', () => navigator.serviceWorker.register('/sw.js').catch(() => {}));
 
-if (untouched()) clearExample();
-cal.sel = today(); paintTheme(); all(); follow();
+cal.sel = today(); paintTheme();
+if (unusedExample()) { S.clean = 1; act(clearExample, 'Example subjects removed'); } else all();
+follow();
 })();

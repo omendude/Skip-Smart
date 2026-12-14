@@ -21,7 +21,7 @@ The calculator is an installable app (PWA) with five tabs. They sit at the botto
 | **Plan** | Planner (what if I skip…) and Calculator |
 | **Settings** | College minimum, academic data uploads, theme, install, rules, reset |
 
-- **Starts empty**: no subjects, timetable or counts are filled in. Devices that still hold the example data from earlier versions have it cleared on opening, unless something in it was marked or edited.
+- **Starts empty**: no subjects, timetable or counts are filled in. Devices that still hold the example data from earlier versions have it cleared on opening (with Undo), unless attendance was marked on it or its counts were changed.
 - **Undo**: every change shows a message with an Undo button.
 - **Offline**: the service worker (`lib/sw.template.js`, sent as `/sw.js`) keeps a copy of the app on the device. Changes made offline are saved there and sync to the account later. `/api/` responses are never cached. `server.js` gives the cache a new name whenever a file changes, so there is no version number to update by hand.
 - **Install**: needs HTTPS (or `localhost`). Chrome and Edge show *Install app*; on iPhone use Safari → Share → *Add to Home Screen*.
