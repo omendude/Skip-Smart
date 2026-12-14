@@ -22,7 +22,7 @@ The calculator is an installable app (PWA) with five tabs. They sit at the botto
 | **Settings** | College minimum, academic data uploads, theme, install, rules, reset |
 
 - **Undo**: every change shows a message with an Undo button.
-- **Offline**: `public/sw.js` keeps a copy of the app on the device. Changes made offline are saved there and sync to the account later. `/api/` responses are never cached. `server.js` gives the cache a new name whenever a file changes, so there is no version number to update by hand.
+- **Offline**: the service worker (`lib/sw.template.js`, sent as `/sw.js`) keeps a copy of the app on the device. Changes made offline are saved there and sync to the account later. `/api/` responses are never cached. `server.js` gives the cache a new name whenever a file changes, so there is no version number to update by hand.
 - **Install**: needs HTTPS (or `localhost`). Chrome and Edge show *Install app*; on iPhone use Safari → Share → *Add to Home Screen*.
 - **Same subject twice in a day**: counted as two classes. The second mark is stored as `subjectId#2`.
 - **Icons**: `node scripts/make-icons.js` redraws `public/icons/`.
@@ -71,6 +71,14 @@ Settings (environment variables):
 Code: `public/js/academic.js` + `public/css/academic.css` (front end, injected like `site-extras.js`), `lib/academic.js` + the `/api/academic/status` and `/api/academic/read` routes in `server.js`.
 
 ## Put it online (so it works any time)
+### On Vercel: the app without accounts
+Every push to `main` deploys to https://skip-smart.vercel.app. Vercel has no disk that lasts, so there is no database and `lib/config.js` switches off everything that needs one: sign-in, sync and the feedback form. Attendance is saved on each device, and installing, offline use and Excel uploads work. Uploads are limited to 4.5 MB there.
+
+- Vercel serves `public/` straight from its CDN before the server runs, so nothing in `public/` may need filling in by `server.js`. `vercel.json` sends `/index.html` to `/` and keeps long caching for versioned files.
+- Set `OPERATOR_NAME`, `CONTACT_EMAIL` and `GRIEVANCE_OFFICER` in the Vercel project so the legal pages show real details.
+- `node test/no-accounts.js` (part of `npm test`) starts the site under the same conditions.
+
+### With accounts: a host with a persistent disk
 1. Push this folder to GitHub.
 2. Create a **Web Service** on Render, Railway or Fly.io from the repo (it detects the `Dockerfile`), and attach a **persistent disk** mounted at `/data` (the SQLite database lives there).
 3. Set the variables from `.env.example` (especially `SITE_URL`, `OPERATOR_NAME`, `CONTACT_EMAIL`, `GRIEVANCE_OFFICER`, `SMTP_URL`), plus `ANTHROPIC_API_KEY` if you want photo/PDF uploads.

@@ -21,7 +21,7 @@ const v = p => `${p}?v=${ver[p]}`;
 // Load Google Fonts without blocking first paint (text shows in the fallback font, then swaps).
 const asyncFonts = fonts.replace('rel="stylesheet"', `rel="stylesheet" media="print" onload="this.media='all'"`) + `<noscript>${fonts}</noscript>`;
 const FAVICON = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 26 26"><rect width="26" height="26" rx="6" fill="#0b5d4b"/><rect x="3" y="10" width="20" height="6" rx="3" fill="#fff" opacity=".35"/><rect x="3" y="10" width="13" height="6" rx="3" fill="#fff"/><rect x="18" y="6" width="2.2" height="14" rx="1.1" fill="#fff"/></svg>';
-const icon = '<link rel="icon" href="/favicon.svg" type="image/svg+xml"><link rel="manifest" href="/manifest.webmanifest">' + `<link rel="apple-touch-icon" href="${v('/icons/apple-touch-icon.png')}"><meta name="apple-mobile-web-app-title" content="Skip Smart">`;
+const icon = '<link rel="icon" href="/favicon.svg" type="image/svg+xml"><link rel="manifest" href="/manifest.webmanifest">' + `<link rel="apple-touch-icon" href="${v('/icons/apple-touch-icon.png')}"><meta name="apple-mobile-web-app-title" content="Skip Smart">` + (cfg.accounts ? '' : '<meta name="ss-accounts" content="off">');
 // The app's tab bar: bottom of the screen on phones, inside the header on wider screens (public/css/app.css, public/js/app.js).
 const svg = d => `<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`;
 const appNav = `<nav id="appnav" aria-label="App">${[
@@ -74,12 +74,14 @@ const normEmail = s => clean(s, 254).toLowerCase();
 const okEmail = s => /^[^\s@]{1,64}@[^\s@]{1,190}\.[^\s@]{2,}$/.test(s);
 const weak = new Set(['password', 'password1', 'password123', '1234567890', '12345678910', 'qwertyuiop', 'iloveyou123', 'letmein1234', 'admin12345']);
 const pwError = (p, email) => typeof p !== 'string' || p.length < 10 ? 'Password must be at least 10 characters.' : p.length > 128 ? 'Password is too long (max 128).' : (weak.has(p.toLowerCase()) || p.toLowerCase() === email) ? 'That password is too easy to guess.' : null;
-const DUMMY = auth.hash('dummy-password-for-timing');
+const DUMMY = cfg.accounts && auth.hash('dummy-password-for-timing');
 
 /* ---------- Account API ---------- */
+// Every route that needs an account goes on this router, so a host without a database has none of them.
+const account = express.Router(); if (cfg.accounts) app.use(account);
 app.get('/api/me', (req, res) => { res.set('Cache-Control', 'no-store'); res.json({ user: req.user && { email: req.user.email, name: req.user.name } }); });
 
-app.post('/api/register', authLimit, json, async (req, res) => {
+account.post('/api/register', authLimit, json, async (req, res) => {
   const email = normEmail(req.body.email), name = clean(req.body.name, 60), pw = req.body.password;
   if (!okEmail(email)) return res.status(400).json({ error: 'Enter a valid email address.' });
   const pe = pwError(pw, email); if (pe) return res.status(400).json({ error: pe });
@@ -89,7 +91,7 @@ app.post('/api/register', authLimit, json, async (req, res) => {
   auth.startSession(res, r.lastInsertRowid); res.status(201).json({ user: { email, name } });
 });
 
-app.post('/api/login', authLimit, json, async (req, res) => {
+account.post('/api/login', authLimit, json, async (req, res) => {
   const email = normEmail(req.body.email), pw = typeof req.body.password === 'string' ? req.body.password.slice(0, 200) : '';
   const u = db.prepare('select * from users where email=?').get(email), generic = { error: 'Incorrect email or password.' };
   if (!u) { await auth.verify(pw, await DUMMY); return res.status(401).json(generic); }
@@ -102,9 +104,9 @@ app.post('/api/login', authLimit, json, async (req, res) => {
   auth.startSession(res, u.id); res.json({ user: { email: u.email, name: u.name } });
 });
 
-app.post('/api/logout', (req, res) => { auth.endSession(req, res); res.json({ ok: true }); });
+account.post('/api/logout', (req, res) => { auth.endSession(req, res); res.json({ ok: true }); });
 
-app.post('/api/password', auth.need, json, async (req, res) => {
+account.post('/api/password', auth.need, json, async (req, res) => {
   const u = db.prepare('select * from users where id=?').get(req.user.id), pe = pwError(req.body.next, u.email);
   if (!(await auth.verify(String(req.body.current || ''), u.pass))) return res.status(401).json({ error: 'Current password is incorrect.' });
   if (pe) return res.status(400).json({ error: pe });
@@ -112,7 +114,7 @@ app.post('/api/password', auth.need, json, async (req, res) => {
   db.prepare('delete from sessions where user_id=?').run(u.id); auth.startSession(res, u.id); res.json({ ok: true });
 });
 
-app.post('/api/forgot', authLimit, json, (req, res) => {
+account.post('/api/forgot', authLimit, json, (req, res) => {
   const email = normEmail(req.body.email), u = okEmail(email) && db.prepare('select id,email from users where email=?').get(email), out = { ok: true };
   if (u) {
     const t = crypto.randomBytes(32).toString('base64url');
@@ -125,7 +127,7 @@ app.post('/api/forgot', authLimit, json, (req, res) => {
   res.json(out); // same response whether or not the account exists
 });
 
-app.post('/api/reset', authLimit, json, async (req, res) => {
+account.post('/api/reset', authLimit, json, async (req, res) => {
   const r = db.prepare('select r.user_id, u.email from resets r join users u on u.id=r.user_id where r.hash=? and r.expires>?').get(auth.sha(String(req.body.token || '')), Date.now());
   if (!r) return res.status(400).json({ error: 'This reset link is invalid or has expired.' });
   const pe = pwError(req.body.password, r.email); if (pe) return res.status(400).json({ error: pe });
@@ -134,14 +136,14 @@ app.post('/api/reset', authLimit, json, async (req, res) => {
   res.json({ ok: true });
 });
 
-app.post('/api/account/delete', auth.need, authLimit, json, async (req, res) => {
+account.post('/api/account/delete', auth.need, authLimit, json, async (req, res) => {
   const u = db.prepare('select * from users where id=?').get(req.user.id);
   if (!(await auth.verify(String(req.body.password || ''), u.pass))) return res.status(401).json({ error: 'Password is incorrect.' });
   db.prepare('delete from users where id=?').run(u.id); // cascades to sessions, data, resets, feedback
   auth.endSession(req, res); res.json({ ok: true });
 });
 
-app.get('/api/export', auth.need, (req, res) => {
+account.get('/api/export', auth.need, (req, res) => {
   const u = db.prepare('select email,name,created,last_login,consent_version,consent_at from users where id=?').get(req.user.id);
   const d = db.prepare('select json,updated from app_data where user_id=?').get(req.user.id);
   res.set({ 'Content-Disposition': 'attachment; filename="skip-smart-my-data.json"', 'Cache-Control': 'no-store' });
@@ -149,14 +151,14 @@ app.get('/api/export', auth.need, (req, res) => {
 });
 
 /* ---------- Synced attendance data ---------- */
-app.get('/api/data', auth.need, (req, res) => { res.set('Cache-Control', 'no-store'); const d = db.prepare('select json,updated from app_data where user_id=?').get(req.user.id); res.json(d ? { data: d.json, updatedAt: d.updated } : { data: null, updatedAt: null }); });
-app.put('/api/data', auth.need, json, (req, res) => {
+account.get('/api/data', auth.need, (req, res) => { res.set('Cache-Control', 'no-store'); const d = db.prepare('select json,updated from app_data where user_id=?').get(req.user.id); res.json(d ? { data: d.json, updatedAt: d.updated } : { data: null, updatedAt: null }); });
+account.put('/api/data', auth.need, json, (req, res) => {
   let o; try { o = JSON.parse(req.body.data); } catch { return res.status(400).json({ error: 'Invalid data.' }); }
   if (!o || typeof o !== 'object' || Array.isArray(o) || typeof o.sems !== 'object') return res.status(400).json({ error: 'Invalid data.' });
   const now = Date.now(); db.prepare('insert into app_data(user_id,json,updated) values(?,?,?) on conflict(user_id) do update set json=excluded.json, updated=excluded.updated').run(req.user.id, JSON.stringify(o), now);
   res.json({ ok: true, updatedAt: now });
 });
-app.delete('/api/data', auth.need, (req, res) => { db.prepare('delete from app_data where user_id=?').run(req.user.id); res.json({ ok: true }); });
+account.delete('/api/data', auth.need, (req, res) => { db.prepare('delete from app_data where user_id=?').run(req.user.id); res.json({ ok: true }); });
 
 /* ---------- Academic data upload (Rules → Your academic data) ---------- */
 // Excel files are unpacked here; photos/PDFs are read by Claude only when ANTHROPIC_API_KEY is set. Nothing is stored.
@@ -173,6 +175,7 @@ const fbLimit = rateLimit({ windowMs: 60 * 60e3, limit: 8, standardHeaders: true
 app.post('/process.php', fbLimit, multer({ limits: { fields: 10, fileSize: 0, files: 0, fieldSize: 2000 } }).none(), (req, res) => {
   const b = req.body || {}, name = clean(b.fullname, 80), email = normEmail(b.email), role = ['Student', 'Teacher', 'Parent'].includes(b.role) ? b.role : 'Student', rating = +b.rating, message = clean(b.message, 300);
   if (name.length < 2 || !okEmail(email) || !(rating >= 1 && rating <= 5) || message.length < 10) return res.status(400).json({ error: 'Please check the form fields.' });
+  if (!db) return res.status(503).json({ error: 'Feedback isn’t being collected on this site yet.' });
   db.prepare('insert into feedback(user_id,name,email,role,rating,message,created) values(?,?,?,?,?,?,?)').run(req.user ? req.user.id : null, name, email, role, rating, message, Date.now());
   res.json({ ok: true });
 });
@@ -185,7 +188,7 @@ page('/cookies', 'Cookie Policy', legal.cookies, 'Cookies and local storage used
 page('/disclaimer', 'Disclaimer', legal.disclaimer, 'Important notes about Skip Smart results.');
 for (const [p, t, fn, desc] of [['/login', 'Sign in', authpages.login, 'Sign in to Skip Smart to sync your attendance data across devices.'], ['/register', 'Create account', authpages.register, 'Create a free Skip Smart account to save and sync your attendance across devices.']]) {
   const html = layout(t, fn(), { desc });
-  app.get(p, (req, res) => req.user ? res.redirect('/#app') : res.set('Cache-Control', 'no-store').type('html').send(html));
+  account.get(p, (req, res) => req.user ? res.redirect('/#app') : res.set('Cache-Control', 'no-store').type('html').send(html));
 }
 app.get(['/', '/index.html'], (_q, res) => res.set('Cache-Control', 'no-cache').type('html').send(indexHtml));
 /* ---------- Installable app: manifest, offline page, service worker ---------- */
@@ -199,13 +202,13 @@ app.get('/manifest.webmanifest', (_q, res) => res.set('Cache-Control', 'no-cache
 const offlineHtml = layout('You’re offline', '<section><h1>You’re offline</h1><p>This page needs a connection. Your attendance still works: changes are saved on this device.</p><p><a class="btn" href="/#today">Open my attendance</a></p></section>', { noindex: true });
 app.get('/offline', (_q, res) => res.set('Cache-Control', 'no-cache').type('html').send(offlineHtml));
 const shell = ['/', '/offline', '/privacy', '/terms', '/cookies', '/disclaimer', '/manifest.webmanifest', '/favicon.svg', ...Object.keys(ver).filter(f => f !== '/js/auth-pages.js').map(v)];
-const swSrc = fs.readFileSync(path.join(PUB, 'sw.js'), 'utf8');
+const swSrc = fs.readFileSync(path.join(__dirname, 'lib', 'sw.template.js'), 'utf8');
 const swVersion = crypto.createHash('sha1').update([swSrc, indexHtml, offlineHtml, cfg.policyVersion, JSON.stringify(manifest), ...shell].join('\n')).digest('hex').slice(0, 10);
 const sw = swSrc.replace("ss-shell-__VERSION__'", `ss-shell-${swVersion}'`).replace('ASSETS = __ASSETS__', 'ASSETS = ' + JSON.stringify(shell));
 app.get('/sw.js', (_q, res) => res.set('Cache-Control', 'no-cache').type('text/javascript').send(sw));
-app.get('/healthz', (_q, res) => { db.prepare('select 1').get(); res.json({ ok: true }); });
+app.get('/healthz', (_q, res) => { if (db) db.prepare('select 1').get(); res.json({ ok: true }); });
 app.get('/robots.txt', (_q, res) => res.type('text').send(`User-agent: *\nAllow: /\nDisallow: /api/\nSitemap: ${cfg.url}/sitemap.xml\n`));
-app.get('/sitemap.xml', (_q, res) => res.type('xml').send(`<?xml version="1.0" encoding="UTF-8"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">${['/', '/login', '/register', '/privacy', '/terms', '/cookies', '/disclaimer'].map(p => `<url><loc>${cfg.url}${p}</loc></url>`).join('')}</urlset>`));
+app.get('/sitemap.xml', (_q, res) => res.type('xml').send(`<?xml version="1.0" encoding="UTF-8"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">${['/', ...(cfg.accounts ? ['/login', '/register'] : []), '/privacy', '/terms', '/cookies', '/disclaimer'].map(p => `<url><loc>${cfg.url}${p}</loc></url>`).join('')}</urlset>`));
 app.get('/.well-known/security.txt', (_q, res) => res.type('text').send(`Contact: mailto:${cfg.email}\nExpires: ${new Date(Date.now() + 365 * 864e5).toISOString()}\nPreferred-Languages: en\nCanonical: ${cfg.url}/.well-known/security.txt\n`));
 app.get(['/favicon.svg', '/favicon.ico'], (_q, res) => res.set('Cache-Control', 'public, max-age=604800').type('image/svg+xml').send(FAVICON));
 for (const d of ['css', 'js', 'icons']) {

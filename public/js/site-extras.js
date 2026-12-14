@@ -2,7 +2,7 @@
    The calculator code is untouched; sync works by watching its localStorage key. */
 (() => {
 'use strict';
-const KEY = 'ae2', SYNC = 'ss-sync', DIRTY = 'ss-unsent', CONS = 'ss-consent', isApp = !!document.getElementById('t-dash');
+const KEY = 'ae2', SYNC = 'ss-sync', DIRTY = 'ss-unsent', CONS = 'ss-consent', isApp = !!document.getElementById('t-dash'), OFF = !!document.querySelector('meta[name="ss-accounts"][content="off"]');
 const ST = Storage.prototype, rawSet = ST.setItem, rawRm = ST.removeItem;
 let user = null, timer = null;
 const H = { 'Content-Type': 'application/json' };
@@ -15,11 +15,19 @@ const el = (t, a = {}, h = '') => Object.assign(document.createElement(t), a, h 
 
 /* ---- Privacy notice ---- */
 try { if (!localStorage.getItem(CONS)) {
-  const b = el('div', { className: 'cb', role: 'region', ariaLabel: 'Privacy notice' }, '<p>We use only essential storage (your data stays on this device unless you sign in) and load fonts from Google Fonts. No ads or tracking. <a href="/privacy">Privacy Policy</a> · <a href="/cookies">Cookies</a></p><button class="a" type="button">Got it</button>');
+  const b = el('div', { className: 'cb', role: 'region', ariaLabel: 'Privacy notice' }, '<p>We use only essential storage (your data stays on this device' + (OFF ? '' : ' unless you sign in') + ') and load fonts from Google Fonts. No ads or tracking. <a href="/privacy">Privacy Policy</a> · <a href="/cookies">Cookies</a></p><button class="a" type="button">Got it</button>');
   b.querySelector('button').addEventListener('click', () => { rawSet.call(localStorage, CONS, '1'); b.remove(); });
   document.body.append(b); } } catch (e) {}
 
 if (!isApp) return;
+
+/* ---- No database on this host: no accounts, and say so before someone fills in the feedback form ---- */
+if (OFF) {
+  const f = document.getElementById('feedbackForm'); if (!f) return;
+  f.before(el('p', { className: 'fb-off' }, '<b>Feedback is switched off for now.</b> This site can’t save messages yet.'));
+  f.querySelectorAll('input,select,textarea,button').forEach(x => { x.disabled = true; });
+  return;
+}
 
 /* ---- Sync with account ----
    DIRTY marks edits the account has not received yet (made offline, or the request failed), so they are

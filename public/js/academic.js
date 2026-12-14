@@ -276,7 +276,7 @@ async function post(body) {
   let r; try { r = await fetch('/api/academic/read', { method: 'POST', credentials: 'same-origin', body: fd ? body : JSON.stringify(body), headers: fd ? {} : { 'Content-Type': 'application/json' } }); }
   catch (e) { throw new Error('Network error. Check your connection and try again.'); }
   let d = {}; try { d = await r.json(); } catch (e) {}
-  if (!r.ok) throw new Error(d.error || 'Could not read that file.');
+  if (!r.ok) throw new Error(d.error || (r.status === 413 ? 'That file is too large. Try one under 4 MB.' : 'Could not read that file.'));
   return d;
 }
 async function shrink(f) { // phone photos are large; send at most ~2000px JPEG

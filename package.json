@@ -10,7 +10,7 @@
   "scripts": {
     "start": "node server.js",
     "feedback": "node scripts/feedback.js",
-    "test": "node test/smoke.js"
+    "test": "node test/smoke.js && node test/no-accounts.js"
   },
   "dependencies": {
     "better-sqlite3": "^13.2.0",
