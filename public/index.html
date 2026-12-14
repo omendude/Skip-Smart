@@ -90,8 +90,6 @@ footer.site{border-top:1px solid var(--b);color:var(--m);font-size:.875rem;paddi
 <form id="feedbackForm" class="fb" action="process.php" method="post" novalidate>
 <div><label for="fullname">Full name</label><input id="fullname" name="fullname" type="text" required><span class="err" id="e-fullname" aria-live="polite"></span></div>
 <div><label for="email">Email</label><input id="email" name="email" type="email" required><span class="err" id="e-email" aria-live="polite"></span></div>
-<fieldset><legend>I am a</legend><label><input type="radio" name="role" value="Student" checked> Student</label> <label><input type="radio" name="role" value="Teacher"> Teacher</label> <label><input type="radio" name="role" value="Parent"> Parent</label></fieldset>
-<div><label for="rating">Rating</label><select id="rating" name="rating" required><option value="">Choose…</option><option value="5">5 – Excellent</option><option value="4">4 – Good</option><option value="3">3 – OK</option><option value="2">2 – Poor</option><option value="1">1 – Bad</option></select><span class="err" id="e-rating" aria-live="polite"></span></div>
 <div><label for="message">Message (<span id="count">0</span>/300)</label><textarea id="message" name="message" maxlength="300" required></textarea><span class="err" id="e-message" aria-live="polite"></span></div>
 <button class="a" type="submit">Send feedback</button><p id="fbMsg" role="status"></p></form></div></main><footer class="site"><nav aria-label="Legal"></nav></footer>
 <script>/* Skip Smart – common.js: shared by every page (JS M3: DOM + events) */
@@ -201,7 +199,7 @@ $('ch').value=S.c.h||'';$('ca').value=S.c.h?S.c.a:'';all();cr();show('dash');sel
 const f=document.getElementById('feedbackForm'),out=document.getElementById('fbMsg'),msg=document.getElementById('message');
 document.getElementById('count').textContent=msg.value.length;
 msg.addEventListener('input',()=>{document.getElementById('count').textContent=msg.value.length});
-function check(){let ok=true;const rules=[['fullname',v=>v.trim().length>=2,'Enter your name (2+ letters).'],['email',v=>/^\S+@\S+\.\S+$/.test(v),'Enter a valid email.'],['rating',v=>v!=='','Choose a rating.'],['message',v=>v.trim().length>=10,'Write at least 10 characters.']];
+function check(){let ok=true;const rules=[['fullname',v=>v.trim().length>=2,'Enter your name (2+ letters).'],['email',v=>/^\S+@\S+\.\S+$/.test(v),'Enter a valid email.'],['message',v=>v.trim().length>=10,'Write at least 10 characters.']];
 for(const[id,test,text]of rules){const el=document.getElementById(id),bad=!test(el.value);document.getElementById('e-'+id).textContent=bad?text:'';el.setAttribute('aria-invalid',bad);if(bad)ok=false}return ok}
 f.addEventListener('submit',async e=>{e.preventDefault();out.textContent='';if(!check()){out.textContent='Please fix the highlighted fields.';return}
 try{const r=await fetch(f.action,{method:'POST',body:new FormData(f),headers:{Accept:'application/json'}});if(!r.ok)throw new Error('server '+r.status);out.textContent='Thank you! Your feedback was saved.'}

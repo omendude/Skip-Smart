@@ -20,7 +20,7 @@ const srv = app.listen(0, async () => {
     for (const p of ['/login', '/register', '/api/data', '/api/export']) assert.equal((await call(p)).s, 404, p);
     for (const p of ['register', 'login', 'logout', 'password', 'forgot', 'reset', 'account/delete']) assert.equal((await call('/api/' + p, J({ email: 'a@b.co', password: 'GoodPass#12345', agree: true }))).s, 404, p);
   });
-  await t('feedback is refused, not silently lost', async () => { const fd = new FormData(); Object.entries({ fullname: 'Test User', email: 't@example.com', role: 'Student', rating: '5', message: 'This is great feedback.' }).forEach(([k, v]) => fd.append(k, v)); const r = await call('/process.php', { method: 'POST', body: fd }); assert.equal(r.s, 503); assert(r.d.error); });
+  await t('feedback is refused, not silently lost', async () => { const fd = new FormData(); Object.entries({ fullname: 'Test User', email: 't@example.com', message: 'This is great feedback.' }).forEach(([k, v]) => fd.append(k, v)); const r = await call('/process.php', { method: 'POST', body: fd }); assert.equal(r.s, 503); assert(r.d.error); });
   await t('legal pages say accounts are off', async () => { for (const p of ['privacy', 'terms', 'cookies']) assert(/switched off on this site/.test((await call('/' + p)).d), p); });
   await t('links use the public address, without account pages', async () => { const m = (await call('/sitemap.xml')).d; assert(m.includes('https://skip-smart.example/') && !/localhost|login|register/.test(m)); });
   await t('every file the offline cache needs is there', async () => {

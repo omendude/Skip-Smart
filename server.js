@@ -147,7 +147,7 @@ account.get('/api/export', auth.need, (req, res) => {
   const u = db.prepare('select email,name,created,last_login,consent_version,consent_at from users where id=?').get(req.user.id);
   const d = db.prepare('select json,updated from app_data where user_id=?').get(req.user.id);
   res.set({ 'Content-Disposition': 'attachment; filename="skip-smart-my-data.json"', 'Cache-Control': 'no-store' });
-  res.json({ exportedAt: new Date().toISOString(), account: u, attendanceData: d ? JSON.parse(d.json) : null, feedback: db.prepare('select name,email,role,rating,message,created from feedback where user_id=?').all(req.user.id) });
+  res.json({ exportedAt: new Date().toISOString(), account: u, attendanceData: d ? JSON.parse(d.json) : null, feedback: db.prepare('select name,email,role,rating,message,created from feedback where user_id=?').all(req.user.id).map(({ role, rating, ...f }) => rating ? { ...f, role, rating } : f) });
 });
 
 /* ---------- Synced attendance data ---------- */
@@ -173,10 +173,11 @@ app.post('/api/academic/read', acLimit, (req, res, next) => req.is('multipart/fo
 /* ---------- Feedback form (the existing form posts to /process.php) ---------- */
 const fbLimit = rateLimit({ windowMs: 60 * 60e3, limit: 8, standardHeaders: true, legacyHeaders: false, message: { error: 'Too many submissions. Please try later.' } });
 app.post('/process.php', fbLimit, multer({ limits: { fields: 10, fileSize: 0, files: 0, fieldSize: 2000 } }).none(), (req, res) => {
-  const b = req.body || {}, name = clean(b.fullname, 80), email = normEmail(b.email), role = ['Student', 'Teacher', 'Parent'].includes(b.role) ? b.role : 'Student', rating = +b.rating, message = clean(b.message, 300);
-  if (name.length < 2 || !okEmail(email) || !(rating >= 1 && rating <= 5) || message.length < 10) return res.status(400).json({ error: 'Please check the form fields.' });
+  const b = req.body || {}, name = clean(b.fullname, 80), email = normEmail(b.email), message = clean(b.message, 300);
+  if (name.length < 2 || !okEmail(email) || message.length < 10) return res.status(400).json({ error: 'Please check the form fields.' });
   if (!db) return res.status(503).json({ error: 'Feedback isn’t being collected on this site yet.' });
-  db.prepare('insert into feedback(user_id,name,email,role,rating,message,created) values(?,?,?,?,?,?,?)').run(req.user ? req.user.id : null, name, email, role, rating, message, Date.now());
+  // The form used to ask for a role and rating; those columns stay for older feedback and are blank on new rows.
+  db.prepare("insert into feedback(user_id,name,email,role,rating,message,created) values(?,?,?,'',0,?,?)").run(req.user ? req.user.id : null, name, email, message, Date.now());
   res.json({ ok: true });
 });
 
