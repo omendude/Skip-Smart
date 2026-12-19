@@ -10,10 +10,10 @@
   "scripts": {
     "start": "node server.js",
     "feedback": "node scripts/feedback.js",
-    "test": "node test/smoke.js && node test/no-accounts.js"
+    "test": "node test/smoke.js && node test/smoke.js turso && node test/turso.js && node test/turso.js no-email && node test/no-accounts.js"
   },
   "dependencies": {
-    "better-sqlite3": "^13.2.0",
+    "@libsql/client": "^0.18.0",
     "compression": "^1.8.2",
     "express": "^5.3.0",
     "express-rate-limit": "^8.7.5",

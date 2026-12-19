@@ -8,7 +8,9 @@ dialog.ss h2{font-size:1.5rem;margin-bottom:12px}dialog.ss form{display:grid;gap
 dialog.ss .top{display:flex;justify-content:space-between;align-items:start;gap:12px}
 dialog.ss .x2{width:44px;height:44px;flex:none;display:grid;place-items:center;background:none;border:1px solid var(--b);border-radius:var(--r2);color:var(--t);cursor:pointer;font-size:1.25rem}
 dialog.ss label.ck{display:flex;gap:8px;align-items:flex-start;font-size:.8125rem;color:var(--m);margin:0}
-dialog.ss .lk{background:none;border:0;padding:0;min-height:0;color:var(--p);text-decoration:underline;text-underline-offset:3px;cursor:pointer;font:inherit}
+form.fb[hidden]{display:none}form.fb .sent{margin:0}#code{font-size:1.5rem;letter-spacing:.25em;font-variant-numeric:tabular-nums}
+form.fb .lk:disabled{color:var(--m);text-decoration:none;cursor:default}
+form.fb .lk,dialog.ss .lk{background:none;border:0;padding:0;min-height:0;color:var(--p);text-decoration:underline;text-underline-offset:3px;cursor:pointer;font:inherit}
 dialog.ss hr{border:0;border-top:1px solid var(--b);margin:16px 0}
 dialog.ss .ok2{color:var(--ok);font-weight:600}
 .cb{position:fixed;left:16px;right:16px;bottom:calc(16px + env(safe-area-inset-bottom,0px));z-index:60;max-width:720px;margin:0 auto;background:var(--c);border:1px solid var(--b);border-radius:var(--r);padding:16px 20px;display:flex;gap:16px;align-items:center;flex-wrap:wrap;box-shadow:0 8px 30px rgba(0,0,0,.18)}

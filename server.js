@@ -55,7 +55,6 @@ if (cfg.prod) app.use((req, res, next) => req.secure ? next() : res.redirect(308
 // Static files don't count: a whole college can share one IP address, and each new visitor's offline cache fetches all of them.
 const uncounted = new Set([...Object.keys(ver), '/favicon.svg', '/favicon.ico', '/manifest.webmanifest', '/sw.js', '/offline']);
 app.use(rateLimit({ windowMs: 15 * 60e3, limit: 600, standardHeaders: true, legacyHeaders: false, skip: req => req.method === 'GET' && uncounted.has(req.path) }));
-app.use(auth.loadUser);
 
 // CSRF defence: SameSite cookies + same-origin check on every state-changing request.
 app.use((req, res, next) => {
@@ -79,86 +78,132 @@ const DUMMY = cfg.accounts && auth.hash('dummy-password-for-timing');
 /* ---------- Account API ---------- */
 // Every route that needs an account goes on this router, so a host without a database has none of them.
 const account = express.Router(); if (cfg.accounts) app.use(account);
-app.get('/api/me', (req, res) => { res.set('Cache-Control', 'no-store'); res.json({ user: req.user && { email: req.user.email, name: req.user.name } }); });
+app.get('/api/me', auth.loadUser, (req, res) => { res.set('Cache-Control', 'no-store'); res.json({ user: req.user && { email: req.user.email, name: req.user.name } }); });
+
+// Sign-up has two steps. The details wait in "signups" until the emailed code is entered, so every account has a confirmed email address.
+// A code only works with the token of the browser that started that sign-up. Otherwise someone could sign up with your email and
+// their password, and you would open the account for them by entering the code.
+const CODE = { minutes: 10, tries: 5, perHour: 5, wait: 60e3 };
+const codeLimit = rateLimit({ windowMs: 15 * 60e3, limit: 100, standardHeaders: true, legacyHeaders: false, message: { error: 'Too many attempts. Try again later.' } });
+const newCode = () => String(crypto.randomInt(1e6)).padStart(6, '0');
+const codeHash = (code, token) => auth.sha(code + '.' + token);
+const taken = res => res.status(409).json({ error: 'An account with this email already exists. Try signing in.' });
+const codesSent = async email => (await db.get('select coalesce(sum(sends),0) n from signups where email=? and created>?', email, Date.now() - 36e5)).n;
+const tooMany = res => res.status(429).json({ error: 'Too many codes were sent to this address. Try again in an hour.' });
+const notSent = res => res.status(502).json({ error: 'We couldn’t send the email. Check the address, or try again later.' });
+const sendCode = (email, code) => mail(email, `${code} is your Skip Smart code`, `Your Skip Smart code is ${code}\n\nEnter it on the sign-up page to create your account. It works for ${CODE.minutes} minutes.\n\nIf you did not ask for this, ignore this email. No account is created without the code.`);
+const shown = code => cfg.dev ? { devCode: code } : {};
 
 account.post('/api/register', authLimit, json, async (req, res) => {
+  if (!cfg.canMail) return res.status(503).json({ error: 'New accounts aren’t open on this site yet.' });
   const email = normEmail(req.body.email), name = clean(req.body.name, 60), pw = req.body.password;
   if (!okEmail(email)) return res.status(400).json({ error: 'Enter a valid email address.' });
   const pe = pwError(pw, email); if (pe) return res.status(400).json({ error: pe });
   if (req.body.agree !== true) return res.status(400).json({ error: 'You must confirm you are 18+ and accept the Terms and Privacy Policy.' });
-  if (db.prepare('select 1 from users where email=?').get(email)) return res.status(409).json({ error: 'An account with this email already exists. Try signing in.' });
-  const now = Date.now(), r = db.prepare('insert into users(email,name,pass,created,last_login,consent_version,consent_at) values(?,?,?,?,?,?,?)').run(email, name, await auth.hash(pw), now, now, cfg.policyVersion, now);
-  auth.startSession(res, r.lastInsertRowid); res.status(201).json({ user: { email, name } });
+  if (await db.get('select 1 from users where email=?', email)) return taken(res);
+  if (await codesSent(email) >= CODE.perHour) return tooMany(res);
+  const now = Date.now(), token = crypto.randomBytes(32).toString('base64url'), code = newCode();
+  await db.run('insert into signups(id,email,name,pass,code,sent,created,expires,consent_version,consent_at) values(?,?,?,?,?,?,?,?,?,?)', auth.sha(token), email, name, await auth.hash(pw), codeHash(code, token), now, now, now + CODE.minutes * 60e3, cfg.policyVersion, now);
+  if (!await sendCode(email, code)) { await db.run('delete from signups where id=?', auth.sha(token)); return notSent(res); }
+  res.status(202).json({ token, email, ...shown(code) });
+});
+
+account.post('/api/register/resend', authLimit, json, async (req, res) => {
+  const token = String(req.body.token || ''), now = Date.now(), s = await db.get('select email, sent from signups where id=? and created>?', auth.sha(token), now - 36e5);
+  if (!s) return res.status(400).json({ error: 'This sign-up has expired. Please fill in the form again.', restart: true });
+  if (now - s.sent < CODE.wait) return res.status(429).json({ error: 'Please wait a minute before asking for another code.' });
+  if (await codesSent(s.email) >= CODE.perHour) return tooMany(res);
+  const code = newCode(); await db.run('update signups set code=?, tries=0, sends=sends+1, sent=?, expires=? where id=?', codeHash(code, token), now, now + CODE.minutes * 60e3, auth.sha(token));
+  if (!await sendCode(s.email, code)) return notSent(res);
+  res.json({ ok: true, ...shown(code) });
+});
+
+account.post('/api/register/verify', codeLimit, json, async (req, res) => {
+  const token = String(req.body.token || ''), code = String(req.body.code ?? '').replace(/\D/g, ''), now = Date.now();
+  if (code.length !== 6) return res.status(400).json({ error: 'Enter the 6 digits from the email.' });
+  // Uses up a try and reads the row in one step, so guesses sent at the same moment can't share a try.
+  const s = await db.get('update signups set tries=tries+1 where id=? and tries<? and expires>? returning *', auth.sha(token), CODE.tries, now);
+  if (!s) return res.status(400).json({ error: 'This code no longer works. Ask for a new one.' });
+  if (s.code !== codeHash(code, token)) { const left = CODE.tries - s.tries; return res.status(400).json({ error: left ? `That code isn’t right. You have ${left} ${left === 1 ? 'try' : 'tries'} left.` : 'That code isn’t right. Ask for a new one.' }); }
+  let id;
+  try { ({ id } = await db.run('insert into users(email,name,pass,created,last_login,consent_version,consent_at) values(?,?,?,?,?,?,?)', s.email, s.name, s.pass, now, now, s.consent_version, s.consent_at)); }
+  catch (e) { if (/UNIQUE constraint/i.test(e.message)) return taken(res); throw e; } // the same email was confirmed somewhere else first
+  await db.run('delete from signups where email=?', s.email);
+  await auth.startSession(res, id); res.status(201).json({ user: { email: s.email, name: s.name } });
 });
 
 account.post('/api/login', authLimit, json, async (req, res) => {
   const email = normEmail(req.body.email), pw = typeof req.body.password === 'string' ? req.body.password.slice(0, 200) : '';
-  const u = db.prepare('select * from users where email=?').get(email), generic = { error: 'Incorrect email or password.' };
+  const u = await db.get('select * from users where email=?', email), generic = { error: 'Incorrect email or password.' };
   if (!u) { await auth.verify(pw, await DUMMY); return res.status(401).json(generic); }
   if (u.locked_until > Date.now()) return res.status(429).json({ error: 'Too many failed attempts. Try again in 15 minutes.' });
   if (!(await auth.verify(pw, u.pass))) {
-    const f = u.failed + 1; db.prepare('update users set failed=?, locked_until=? where id=?').run(f >= 5 ? 0 : f, f >= 5 ? Date.now() + 15 * 60e3 : 0, u.id);
+    // Counted inside the database, so guesses sent at the same moment are all counted.
+    await db.run('update users set locked_until = case when failed >= 4 then ? else locked_until end, failed = case when failed >= 4 then 0 else failed + 1 end where id=?', Date.now() + 15 * 60e3, u.id);
     return res.status(401).json(generic);
   }
-  db.prepare('update users set failed=0, locked_until=0, last_login=? where id=?').run(Date.now(), u.id);
-  auth.startSession(res, u.id); res.json({ user: { email: u.email, name: u.name } });
+  await db.run('update users set failed=0, locked_until=0, last_login=? where id=?', Date.now(), u.id);
+  await auth.startSession(res, u.id); res.json({ user: { email: u.email, name: u.name } });
 });
 
-account.post('/api/logout', (req, res) => { auth.endSession(req, res); res.json({ ok: true }); });
+account.post('/api/logout', async (req, res) => { await auth.endSession(req, res); res.json({ ok: true }); });
 
 account.post('/api/password', auth.need, json, async (req, res) => {
-  const u = db.prepare('select * from users where id=?').get(req.user.id), pe = pwError(req.body.next, u.email);
+  const u = await db.get('select * from users where id=?', req.user.id), pe = pwError(req.body.next, u.email);
   if (!(await auth.verify(String(req.body.current || ''), u.pass))) return res.status(401).json({ error: 'Current password is incorrect.' });
   if (pe) return res.status(400).json({ error: pe });
-  db.prepare('update users set pass=? where id=?').run(await auth.hash(req.body.next), u.id);
-  db.prepare('delete from sessions where user_id=?').run(u.id); auth.startSession(res, u.id); res.json({ ok: true });
+  await db.batch([['update users set pass=? where id=?', [await auth.hash(req.body.next), u.id]], ['delete from sessions where user_id=?', [u.id]]]);
+  await auth.startSession(res, u.id); res.json({ ok: true });
 });
 
-account.post('/api/forgot', authLimit, json, (req, res) => {
-  const email = normEmail(req.body.email), u = okEmail(email) && db.prepare('select id,email from users where email=?').get(email), out = { ok: true };
+account.post('/api/forgot', authLimit, json, async (req, res) => {
+  if (!cfg.canMail) return res.status(503).json({ error: 'Password reset by email isn’t set up on this site yet.' }); // never promise an email that can't be sent
+  const email = normEmail(req.body.email), u = okEmail(email) && await db.get('select id,email from users where email=?', email), out = { ok: true };
   if (u) {
     const t = crypto.randomBytes(32).toString('base64url');
-    db.prepare('delete from resets where user_id=?').run(u.id);
-    db.prepare('insert into resets(hash,user_id,expires) values(?,?,?)').run(auth.sha(t), u.id, Date.now() + 36e5);
+    await db.batch([['delete from resets where user_id=?', [u.id]], ['insert into resets(hash,user_id,expires) values(?,?,?)', [auth.sha(t), u.id, Date.now() + 36e5]]]);
     const link = `${cfg.url}/#reset=${t}`;
-    mail(u.email, 'Reset your Skip Smart password', `Open this link within 1 hour to choose a new password:\n\n${link}\n\nIf you did not ask for this, ignore this email.`);
-    if (!cfg.prod && !cfg.smtp) out.devLink = link;
+    // Sent before replying: a serverless host can pause the program as soon as the reply is out.
+    await mail(u.email, 'Reset your Skip Smart password', `Open this link within 1 hour to choose a new password:\n\n${link}\n\nIf you did not ask for this, ignore this email.`);
+    if (cfg.dev) out.devLink = link;
   }
   res.json(out); // same response whether or not the account exists
 });
 
 account.post('/api/reset', authLimit, json, async (req, res) => {
-  const r = db.prepare('select r.user_id, u.email from resets r join users u on u.id=r.user_id where r.hash=? and r.expires>?').get(auth.sha(String(req.body.token || '')), Date.now());
+  const r = await db.get('select r.user_id, u.email from resets r join users u on u.id=r.user_id where r.hash=? and r.expires>?', auth.sha(String(req.body.token || '')), Date.now());
   if (!r) return res.status(400).json({ error: 'This reset link is invalid or has expired.' });
   const pe = pwError(req.body.password, r.email); if (pe) return res.status(400).json({ error: pe });
-  db.prepare('update users set pass=?, failed=0, locked_until=0 where id=?').run(await auth.hash(req.body.password), r.user_id);
-  db.prepare('delete from resets where user_id=?').run(r.user_id); db.prepare('delete from sessions where user_id=?').run(r.user_id);
+  await db.batch([['update users set pass=?, failed=0, locked_until=0 where id=?', [await auth.hash(req.body.password), r.user_id]], ['delete from resets where user_id=?', [r.user_id]], ['delete from sessions where user_id=?', [r.user_id]]]);
   res.json({ ok: true });
 });
 
 account.post('/api/account/delete', auth.need, authLimit, json, async (req, res) => {
-  const u = db.prepare('select * from users where id=?').get(req.user.id);
+  const u = await db.get('select * from users where id=?', req.user.id);
   if (!(await auth.verify(String(req.body.password || ''), u.pass))) return res.status(401).json({ error: 'Password is incorrect.' });
-  db.prepare('delete from users where id=?').run(u.id); // cascades to sessions, data, resets, feedback
-  auth.endSession(req, res); res.json({ ok: true });
+  await db.removeUser(u.id); // and their sessions, data, resets and feedback
+  await auth.endSession(req, res); res.json({ ok: true });
 });
 
-account.get('/api/export', auth.need, (req, res) => {
-  const u = db.prepare('select email,name,created,last_login,consent_version,consent_at from users where id=?').get(req.user.id);
-  const d = db.prepare('select json,updated from app_data where user_id=?').get(req.user.id);
+account.get('/api/export', auth.need, async (req, res) => {
+  const [u, d, fb] = await Promise.all([
+    db.get('select email,name,created,last_login,consent_version,consent_at from users where id=?', req.user.id),
+    db.get('select json,updated from app_data where user_id=?', req.user.id),
+    db.all('select name,email,role,rating,message,created from feedback where user_id=?', req.user.id),
+  ]);
   res.set({ 'Content-Disposition': 'attachment; filename="skip-smart-my-data.json"', 'Cache-Control': 'no-store' });
-  res.json({ exportedAt: new Date().toISOString(), account: u, attendanceData: d ? JSON.parse(d.json) : null, feedback: db.prepare('select name,email,role,rating,message,created from feedback where user_id=?').all(req.user.id).map(({ role, rating, ...f }) => rating ? { ...f, role, rating } : f) });
+  res.json({ exportedAt: new Date().toISOString(), account: u, attendanceData: d ? JSON.parse(d.json) : null, feedback: fb.map(({ role, rating, ...f }) => rating ? { ...f, role, rating } : f) });
 });
 
 /* ---------- Synced attendance data ---------- */
-account.get('/api/data', auth.need, (req, res) => { res.set('Cache-Control', 'no-store'); const d = db.prepare('select json,updated from app_data where user_id=?').get(req.user.id); res.json(d ? { data: d.json, updatedAt: d.updated } : { data: null, updatedAt: null }); });
-account.put('/api/data', auth.need, json, (req, res) => {
+account.get('/api/data', auth.need, async (req, res) => { res.set('Cache-Control', 'no-store'); const d = await db.get('select json,updated from app_data where user_id=?', req.user.id); res.json(d ? { data: d.json, updatedAt: d.updated } : { data: null, updatedAt: null }); });
+account.put('/api/data', auth.need, json, async (req, res) => {
   let o; try { o = JSON.parse(req.body.data); } catch { return res.status(400).json({ error: 'Invalid data.' }); }
   if (!o || typeof o !== 'object' || Array.isArray(o) || typeof o.sems !== 'object') return res.status(400).json({ error: 'Invalid data.' });
-  const now = Date.now(); db.prepare('insert into app_data(user_id,json,updated) values(?,?,?) on conflict(user_id) do update set json=excluded.json, updated=excluded.updated').run(req.user.id, JSON.stringify(o), now);
+  const now = Date.now(); await db.run('insert into app_data(user_id,json,updated) values(?,?,?) on conflict(user_id) do update set json=excluded.json, updated=excluded.updated', req.user.id, JSON.stringify(o), now);
   res.json({ ok: true, updatedAt: now });
 });
-account.delete('/api/data', auth.need, (req, res) => { db.prepare('delete from app_data where user_id=?').run(req.user.id); res.json({ ok: true }); });
+account.delete('/api/data', auth.need, async (req, res) => { await db.run('delete from app_data where user_id=?', req.user.id); res.json({ ok: true }); });
 
 /* ---------- Academic data upload (Rules → Your academic data) ---------- */
 // Excel files are unpacked here; photos/PDFs are read by Claude only when ANTHROPIC_API_KEY is set. Nothing is stored.
@@ -172,12 +217,12 @@ app.post('/api/academic/read', acLimit, (req, res, next) => req.is('multipart/fo
 
 /* ---------- Feedback form (the existing form posts to /process.php) ---------- */
 const fbLimit = rateLimit({ windowMs: 60 * 60e3, limit: 8, standardHeaders: true, legacyHeaders: false, message: { error: 'Too many submissions. Please try later.' } });
-app.post('/process.php', fbLimit, multer({ limits: { fields: 10, fileSize: 0, files: 0, fieldSize: 2000 } }).none(), (req, res) => {
+app.post('/process.php', fbLimit, multer({ limits: { fields: 10, fileSize: 0, files: 0, fieldSize: 2000 } }).none(), auth.loadUser, async (req, res) => {
   const b = req.body || {}, name = clean(b.fullname, 80), email = normEmail(b.email), message = clean(b.message, 300);
   if (name.length < 2 || !okEmail(email) || message.length < 10) return res.status(400).json({ error: 'Please check the form fields.' });
   if (!db) return res.status(503).json({ error: 'Feedback isn’t being collected on this site yet.' });
   // The form used to ask for a role and rating; those columns stay for older feedback and are blank on new rows.
-  db.prepare("insert into feedback(user_id,name,email,role,rating,message,created) values(?,?,?,'',0,?,?)").run(req.user ? req.user.id : null, name, email, message, Date.now());
+  await db.run("insert into feedback(user_id,name,email,role,rating,message,created) values(?,?,?,'',0,?,?)", req.user ? req.user.id : null, name, email, message, Date.now());
   res.json({ ok: true });
 });
 
@@ -189,7 +234,7 @@ page('/cookies', 'Cookie Policy', legal.cookies, 'Cookies and local storage used
 page('/disclaimer', 'Disclaimer', legal.disclaimer, 'Important notes about Skip Smart results.');
 for (const [p, t, fn, desc] of [['/login', 'Sign in', authpages.login, 'Sign in to Skip Smart to sync your attendance data across devices.'], ['/register', 'Create account', authpages.register, 'Create a free Skip Smart account to save and sync your attendance across devices.']]) {
   const html = layout(t, fn(), { desc });
-  account.get(p, (req, res) => req.user ? res.redirect('/#app') : res.set('Cache-Control', 'no-store').type('html').send(html));
+  account.get(p, auth.loadUser, (req, res) => req.user ? res.redirect('/#app') : res.set('Cache-Control', 'no-store').type('html').send(html));
 }
 app.get(['/', '/index.html'], (_q, res) => res.set('Cache-Control', 'no-cache').type('html').send(indexHtml));
 /* ---------- Installable app: manifest, offline page, service worker ---------- */
@@ -207,7 +252,7 @@ const swSrc = fs.readFileSync(path.join(__dirname, 'lib', 'sw.template.js'), 'ut
 const swVersion = crypto.createHash('sha1').update([swSrc, indexHtml, offlineHtml, cfg.policyVersion, JSON.stringify(manifest), ...shell].join('\n')).digest('hex').slice(0, 10);
 const sw = swSrc.replace("ss-shell-__VERSION__'", `ss-shell-${swVersion}'`).replace('ASSETS = __ASSETS__', 'ASSETS = ' + JSON.stringify(shell));
 app.get('/sw.js', (_q, res) => res.set('Cache-Control', 'no-cache').type('text/javascript').send(sw));
-app.get('/healthz', (_q, res) => { if (db) db.prepare('select 1').get(); res.json({ ok: true }); });
+app.get('/healthz', async (_q, res) => { if (db) await db.get('select 1'); res.json({ ok: true }); });
 app.get('/robots.txt', (_q, res) => res.type('text').send(`User-agent: *\nAllow: /\nDisallow: /api/\nSitemap: ${cfg.url}/sitemap.xml\n`));
 app.get('/sitemap.xml', (_q, res) => res.type('xml').send(`<?xml version="1.0" encoding="UTF-8"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">${['/', ...(cfg.accounts ? ['/login', '/register'] : []), '/privacy', '/terms', '/cookies', '/disclaimer'].map(p => `<url><loc>${cfg.url}${p}</loc></url>`).join('')}</urlset>`));
 app.get('/.well-known/security.txt', (_q, res) => res.type('text').send(`Contact: mailto:${cfg.email}\nExpires: ${new Date(Date.now() + 365 * 864e5).toISOString()}\nPreferred-Languages: en\nCanonical: ${cfg.url}/.well-known/security.txt\n`));
@@ -227,7 +272,7 @@ app.use((err, req, res, _next) => {
 
 if (require.main === module) {
   if (/\[/.test(cfg.operator + cfg.email)) console.warn('WARNING: set OPERATOR_NAME and CONTACT_EMAIL (and GRIEVANCE_OFFICER) so the legal pages show real details.');
-  if (cfg.prod && !cfg.smtp) console.warn('WARNING: SMTP_URL not set, password-reset emails cannot be sent.');
+  if (!cfg.canMail) console.warn('WARNING: no email settings (GMAIL_USER and GMAIL_APP_PASSWORD, or SMTP_URL), so nobody can create an account or reset a password.');
   if (!academic.aiEnabled()) console.log('Note: ANTHROPIC_API_KEY not set, so timetable/calendar photos and PDFs cannot be read (Excel, CSV and .ics uploads still work).');
   app.listen(cfg.port, () => console.log(`Skip Smart running on ${cfg.url}`));
 }

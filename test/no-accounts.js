@@ -1,5 +1,5 @@
-// The site as Vercel runs it: no disk to write to, so no database: node test/no-accounts.js
-for (const k of ['DB_PATH', 'SITE_URL', 'SMTP_URL', 'ACCOUNTS']) delete process.env[k];
+// The site on Vercel without Turso connected: no disk to write to, so no database: node test/no-accounts.js
+for (const k of ['DB_PATH', 'SITE_URL', 'SMTP_URL', 'TURSO_DATABASE_URL', 'TURSO_AUTH_TOKEN']) delete process.env[k];
 Object.assign(process.env, { VERCEL: '1', VERCEL_PROJECT_PRODUCTION_URL: 'skip-smart.example', NODE_ENV: 'production', ANTHROPIC_API_KEY: '' });
 const fs = require('fs'), path = require('path'), assert = require('assert');
 // Vercel's file system is read-only: creating a folder next to the code fails.
@@ -12,7 +12,7 @@ const srv = app.listen(0, async () => {
   const call = async (p, o = {}) => { const r = await fetch(base + p, { redirect: 'manual', ...o, headers: { 'x-forwarded-proto': 'https', ...(o.headers || {}) } }); const t = await r.text(); let d; try { d = JSON.parse(t); } catch { d = t; } return { s: r.status, d, h: r.headers }; };
   const J = b => ({ method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(b) });
   const t = async (n, f) => { try { await f(); pass++; log('ok  ', n); } catch (e) { log('FAIL', n, '-', e.message); process.exitCode = 1; } };
-  await t('starts without loading the database', () => assert(!Object.keys(require.cache).some(f => /better-sqlite3/.test(f))));
+  await t('starts without loading the database', () => assert(!Object.keys(require.cache).some(f => /libsql/.test(f))));
   await t('home page works and tells the app that accounts are off', async () => { const r = await call('/'); assert.equal(r.s, 200); assert(r.d.includes('<meta name="ss-accounts" content="off">')); });
   await t('nobody is signed in, and health check passes', async () => { const me = await call('/api/me'); assert.equal(me.s, 200); assert.equal(me.d.user, null); assert.equal((await call('/healthz')).s, 200); });
   await t('an old sign-in cookie is ignored', async () => assert.equal((await call('/', { headers: { cookie: '__Host-ss_sid=abc' } })).s, 200));

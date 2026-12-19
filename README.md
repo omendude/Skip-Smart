@@ -35,11 +35,11 @@ The calculator is an installable app (PWA) with five tabs. They sit at the botto
 |---|---|
 | Use without an account | Calculator works as before (data in the browser). |
 | Login / Register pages | `/login` and `/register` (same design); the header account button opens them. |
-| Optional accounts | Register / sign in / sign out, change password, forgot + reset password (email), delete account, download my data. Attendance data syncs across devices. |
+| Optional accounts | Register with an emailed 6-digit code / sign in / sign out, change password, forgot + reset password (email), delete account, download my data. Attendance data syncs across devices. |
 | **Academic data uploads** | **Settings → Your academic data**: upload a timetable, holiday calendar and exam dates (see below). |
 | Feedback form | Your form's `process.php` request is handled by the server and stored in the database. |
 | Legal pages | `/privacy`, `/terms`, `/cookies`, `/disclaimer` (same design), copyright notice, consent recorded at sign-up, privacy notice banner. Written for India's DPDP Act 2023 (also GDPR-aware). |
-| Security | scrypt password hashing, random session tokens (only hashes stored), HttpOnly + SameSite (+ Secure/`__Host-`) cookie, CSRF same-origin check, CSP + HSTS + other headers, rate limiting, account lock-out, input validation, SQL parameters, 512 KB body limit, auto-purge of old data. |
+| Security | scrypt password hashing, random session tokens (only hashes stored), HttpOnly + SameSite (+ Secure/`__Host-`) cookie, CSRF same-origin check, CSP + HSTS + other headers, rate limiting, account lock-out, input validation, SQL parameters, 512 KB body limit, auto-purge of old data (at most once an hour, when the database is used). |
 | Website basics | `/healthz`, `robots.txt`, `sitemap.xml`, `security.txt`, styled 404/500 pages, gzip. |
 
 ## Academic data uploads (Settings tab)
@@ -73,21 +73,43 @@ Settings (environment variables):
 Code: `public/js/academic.js` + `public/css/academic.css` (front end, injected like `site-extras.js`), `lib/academic.js` + the `/api/academic/status` and `/api/academic/read` routes in `server.js`.
 
 ## Put it online (so it works any time)
-### On Vercel: the app without accounts
-Every push to `main` deploys to https://skip-smart.vercel.app. Vercel has no disk that lasts, so there is no database and `lib/config.js` switches off everything that needs one: sign-in, sync and the feedback form. Attendance is saved on each device, and installing, offline use and Excel uploads work. Uploads are limited to 4.5 MB there.
+### On Vercel, with a Turso database
+Every push to `main` deploys to https://skip-smart.vercel.app. Vercel has no disk that lasts, so accounts, synced data and feedback live in [Turso](https://turso.tech) (hosted SQLite). Uploads are limited to 4.5 MB there.
 
+- **Connect it**: Vercel project → Storage → Create Database → Turso. That adds `TURSO_DATABASE_URL` and `TURSO_AUTH_TOKEN`; redeploy afterwards. The tables are created on first use.
+- **Without those two settings** the site still works, but `lib/config.js` switches off everything that needs a database: sign-in, sync and the feedback form. Attendance is then saved only on each device.
+- **Region**: `vercel.json` runs the server in Mumbai (`bom1`), next to the database. If you move the database, change it there too.
+- **Read feedback**: open the database from Vercel → Storage and look at the `feedback` table, or run `npm run feedback` with both settings in your terminal.
+- **Email is needed for new accounts**: set `GMAIL_USER` and `GMAIL_APP_PASSWORD` (or `SMTP_URL` for another provider), then redeploy. See [Email](#email). Without it nobody can create an account, and no password reset is offered.
+- Preview deployments use the same database as the live site unless you limit the Turso connection to Production.
 - Vercel serves `public/` straight from its CDN before the server runs, so nothing in `public/` may need filling in by `server.js`. `vercel.json` sends `/index.html` to `/` and keeps long caching for versioned files.
 - Set `OPERATOR_NAME`, `CONTACT_EMAIL` and `GRIEVANCE_OFFICER` in the Vercel project so the legal pages show real details.
-- `node test/no-accounts.js` (part of `npm test`) starts the site under the same conditions.
+- `npm test` also starts the site the way Vercel does: `test/turso.js` with a stand-in for Turso (`test/fake-turso.js`), `test/no-accounts.js` without a database.
 
-### With accounts: a host with a persistent disk
+### Email
+Signing up sends a 6-digit code, and the account is created only when the code is entered, so every account has a confirmed address. Password resets use the same settings.
+
+| Variable | Purpose |
+|---|---|
+| `GMAIL_USER` | The Gmail address to send from. People see it as the sender, so use one made for the app. |
+| `GMAIL_APP_PASSWORD` | A Google *app password* (needs 2-Step Verification), not the normal password. Spaces are fine. |
+| `SMTP_URL` | Any other provider instead of Gmail, e.g. `smtps://user:pass@smtp.example.com`. Wins over the Gmail settings. |
+| `MAIL_FROM` | The sender shown, if it should differ. |
+
+- Codes work for 10 minutes and 5 tries, only in the browser that asked for them, at most 5 an hour to one address. Unfinished sign-ups are deleted at the first clean-up after an hour.
+- Gmail limits how many emails a personal account sends in a day. When it is reached, people are told the email couldn't be sent. For more, use an email service; most need a domain you own.
+- A confirmed address only proves that the person can read that inbox. It does not stop throw-away addresses.
+- Sign-ups, sign-ins and resets share a limit of 20 per 15 minutes from one IP address (a college's Wi-Fi is often one). `AUTH_LIMIT` changes it.
+- On your own computer, with none of these set, the code is shown on the page instead.
+
+### Anywhere else: a host with a persistent disk
 1. Push this folder to GitHub.
-2. Create a **Web Service** on Render, Railway or Fly.io from the repo (it detects the `Dockerfile`), and attach a **persistent disk** mounted at `/data` (the SQLite database lives there).
-3. Set the variables from `.env.example` (especially `SITE_URL`, `OPERATOR_NAME`, `CONTACT_EMAIL`, `GRIEVANCE_OFFICER`, `SMTP_URL`), plus `ANTHROPIC_API_KEY` if you want photo/PDF uploads.
+2. Create a **Web Service** on Render, Railway or Fly.io from the repo (it detects the `Dockerfile`), and attach a **persistent disk** mounted at `/data` (the SQLite database lives there; not needed if you set the Turso variables).
+3. Set the variables from `.env.example` (especially `SITE_URL`, `OPERATOR_NAME`, `CONTACT_EMAIL`, `GRIEVANCE_OFFICER`, and the [email settings](#email)), plus `ANTHROPIC_API_KEY` if you want photo/PDF uploads.
 4. Use the host's HTTPS and add your domain. Back up `/data` regularly.
 
 ## Before you go live
-- Have the legal pages reviewed by a lawyer; they are templates, not legal advice. The privacy policy now covers uploaded files and the Claude API as a processor (policy version 2026-12-15).
+- Have the legal pages reviewed by a lawyer; they are templates, not legal advice. The privacy policy now covers uploaded files and the Claude API as a processor (policy version 2026-12-19).
 - Fonts load from Google Fonts (disclosed in the policy). For strict EU compliance, self-host them.
 - The CSP allows inline scripts because the existing page uses them.
-- Email verification is not implemented; password reset needs working SMTP.
+- Sign-up and password reset need working [email settings](#email).
